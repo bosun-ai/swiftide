@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796041289210,
+  "lastUpdate": 1796060497680,
   "repoUrl": "https://github.com/bosun-ai/swiftide",
   "entries": {
     "Rust Benchmark": [
@@ -38531,6 +38531,114 @@ window.BENCHMARK_DATA = {
             "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
             "value": 2116087,
             "range": "± 4107",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "timonv@gmail.com",
+            "name": "Timon Vonk",
+            "username": "timonv"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "36de7b1363812551b0c1a0012e9ad223cedd40cc",
+          "message": "fix(deps): require patched zlib, Parquet, and URL versions (#1252)\n\n## Summary\n\n- Require `libz-sys` 1.1.33 or later when Kafka is enabled.\n[RUSTSEC-2026-0544](https://rustsec.org/advisories/RUSTSEC-2026-0544.html)\n- Require Parquet 59.3.3 or later in the 59.x series.\n[RUSTSEC-2026-0595](https://rustsec.org/advisories/RUSTSEC-2026-0595.html)\n- Require `url` 2.5.9 or later when MCP is enabled. RMCP's HTTP redirect\npolicy uses the affected URL API.\n[RUSTSEC-2026-0592](https://rustsec.org/advisories/RUSTSEC-2026-0592.html)\n\nThe workspace lockfile already resolves these patched versions. The\nmanifest changes also cover downstream applications that resolve their\nown dependencies.\n\nThe existing SQLite exception still applies because Spider 2.54.3\nrequires SQLx 0.8, which uses the older SQLite bindings.\n[RUSTSEC-2026-0459](https://rustsec.org/advisories/RUSTSEC-2026-0459.html)\n\n## Verification\n\n- Cargo Deny passed advisories, bans, licenses, and sources with a\nfreshly fetched RustSec database. It reported the existing yanked\n`libsais-rs` warning.\n- The Kafka and Parquet feature build passed.\n- Cargo rejected the affected dependency versions in downstream\nresolution checks.\n- `cargo +nightly fmt --all -- --check` and `git diff --check` passed.\n\n<!-- This is an auto-generated comment: release notes by coderabbit.ai\n-->\n\n<!-- coderabbit-ai-generated:v1 -->\n\n## Summary by CodeRabbit\n\n* **Improvements**\n* Kafka integrations have improved compatibility for projects that\nmanage their own lockfiles.\n  * Parquet-related workflows now use an updated compatibility baseline.\n  * MCP integrations have improved support for URL handling.\n\n<!-- end of auto-generated comment: release notes by coderabbit.ai -->",
+          "timestamp": "2026-11-30T18:28:43+01:00",
+          "tree_id": "a1cd76d511b7ae41ac322092c62c8585a4dd7b24",
+          "url": "https://github.com/bosun-ai/swiftide/commit/36de7b1363812551b0c1a0012e9ad223cedd40cc"
+        },
+        "date": 1796060494414,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "load_1",
+            "value": 1,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "load_10",
+            "value": 1,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "run_local_pipeline",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redis",
+            "value": 926514,
+            "range": "± 25544",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redb",
+            "value": 243534,
+            "range": "± 11993",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/8",
+            "value": 1868,
+            "range": "± 2343",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/32",
+            "value": 6748,
+            "range": "± 6975",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/128",
+            "value": 26295,
+            "range": "± 25923",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/2",
+            "value": 4159503,
+            "range": "± 29220",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/2",
+            "value": 2086181,
+            "range": "± 12193",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/8",
+            "value": 16648975,
+            "range": "± 79690",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/8",
+            "value": 2096389,
+            "range": "± 6152",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/32",
+            "value": 66554483,
+            "range": "± 254524",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
+            "value": 2118930,
+            "range": "± 8335",
             "unit": "ns/iter"
           }
         ]
