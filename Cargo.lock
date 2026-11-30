@@ -10234,6 +10234,7 @@ dependencies = [
  "tokio-util",
  "tracing",
  "tracing-subscriber",
+ "url",
  "wiremock",
 ]
 
@@ -10385,6 +10386,7 @@ dependencies = [
  "itertools 0.14.0",
  "lancedb",
  "libduckdb-sys",
+ "libz-sys",
  "metrics",
  "mockall",
  "parquet",

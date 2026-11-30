@@ -90,7 +90,7 @@ rdkafka = { version = "0.39.0", features = ["cmake-build"] }
 lancedb = { version = "0.33", default-features = false, features = ["remote"] }
 # Keep this aligned with LanceDB's Arrow version.
 arrow-array = { version = "58.4", default-features = false }
-parquet = { version = "59.1", default-features = false, features = ["async"] }
+parquet = { version = "59.3.3", default-features = false, features = ["async"] }
 redb = { version = "3.1", default-features = false }
 sqlx = { version = "0.9", features = [
   "postgres",
