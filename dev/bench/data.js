@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795799407960,
+  "lastUpdate": 1796040725354,
   "repoUrl": "https://github.com/bosun-ai/swiftide",
   "entries": {
     "Rust Benchmark": [
@@ -38207,6 +38207,114 @@ window.BENCHMARK_DATA = {
             "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
             "value": 2101599,
             "range": "± 2360",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "lareb.zafar@clickhouse.com",
+            "name": "zlareb1",
+            "username": "zlareb1"
+          },
+          "committer": {
+            "email": "mail@timonv.nl",
+            "name": "Timon Vonk",
+            "username": "timonv"
+          },
+          "distinct": true,
+          "id": "ad8372cb84d18d3883d3edcac10fed6843f4493f",
+          "message": "docs: add a remote MCP document search example\n\nDocument an authenticated read-only toolbox and the matching rmcp dependency.\n\nSigned-off-by: zlareb1 <lareb.zafar@clickhouse.com>",
+          "timestamp": "2026-11-30T12:59:32+01:00",
+          "tree_id": "24a6faf2a4b8ff2a6b7a043c5852e26f96941e45",
+          "url": "https://github.com/bosun-ai/swiftide/commit/ad8372cb84d18d3883d3edcac10fed6843f4493f"
+        },
+        "date": 1796040722753,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "load_1",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "load_10",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "run_local_pipeline",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redis",
+            "value": 671738,
+            "range": "± 25372",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redb",
+            "value": 153742,
+            "range": "± 2879",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/8",
+            "value": 2197,
+            "range": "± 1818",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/32",
+            "value": 7937,
+            "range": "± 5035",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/128",
+            "value": 31064,
+            "range": "± 21956",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/2",
+            "value": 4162203,
+            "range": "± 14837",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/2",
+            "value": 2084448,
+            "range": "± 7264",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/8",
+            "value": 16651526,
+            "range": "± 80082",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/8",
+            "value": 2094800,
+            "range": "± 4180",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/32",
+            "value": 66687410,
+            "range": "± 225221",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
+            "value": 2113628,
+            "range": "± 8404",
             "unit": "ns/iter"
           }
         ]
