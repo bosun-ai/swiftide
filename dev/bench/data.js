@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796040725354,
+  "lastUpdate": 1796041066027,
   "repoUrl": "https://github.com/bosun-ai/swiftide",
   "entries": {
     "Rust Benchmark": [
@@ -38315,6 +38315,114 @@ window.BENCHMARK_DATA = {
             "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
             "value": 2113628,
             "range": "± 8404",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "alex.castillog33@gmail.com",
+            "name": "Alex",
+            "username": "pcbeingused333"
+          },
+          "committer": {
+            "email": "mail@timonv.nl",
+            "name": "Timon Vonk",
+            "username": "timonv"
+          },
+          "distinct": true,
+          "id": "acaa9e2afa873f8201ec44cfe31ccdcd82ee2835",
+          "message": "fix(redis): keep another instance's UUID-keyed history on clear\n\nNode cache entries are strings and message history is a list. clear now\nunlinks only string keys, so a UUID-shaped history owned by another\ninstance in the same namespace survives.",
+          "timestamp": "2026-11-30T13:07:48+01:00",
+          "tree_id": "10a933866ef3f4353d96df13dd8e11ab727912ba",
+          "url": "https://github.com/bosun-ai/swiftide/commit/acaa9e2afa873f8201ec44cfe31ccdcd82ee2835"
+        },
+        "date": 1796041063550,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "load_1",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "load_10",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "run_local_pipeline",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redis",
+            "value": 497766,
+            "range": "± 16808",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redb",
+            "value": 144153,
+            "range": "± 7079",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/8",
+            "value": 1515,
+            "range": "± 1649",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/32",
+            "value": 5741,
+            "range": "± 5278",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/128",
+            "value": 21981,
+            "range": "± 23317",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/2",
+            "value": 4140108,
+            "range": "± 15984",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/2",
+            "value": 2076251,
+            "range": "± 5828",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/8",
+            "value": 16580975,
+            "range": "± 80023",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/8",
+            "value": 2086012,
+            "range": "± 9352",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/32",
+            "value": 66277683,
+            "range": "± 202922",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
+            "value": 2097973,
+            "range": "± 7518",
             "unit": "ns/iter"
           }
         ]
