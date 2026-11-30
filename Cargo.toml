@@ -68,7 +68,7 @@ uuid = { version = "1.18", features = [
 ], default-features = false }
 dyn-clone = { version = "1.0", default-features = false }
 convert_case = { version = "0.11", default-features = false }
-base64 = { version = "0.22", default-features = false, features = ["std"] }
+base64 = { version = "0.23", default-features = false, features = ["std"] }
 bytes = { version = "1.10", default-features = false }
 
 # Mcp
@@ -90,7 +90,7 @@ rdkafka = { version = "0.39.0", features = ["cmake-build"] }
 lancedb = { version = "0.33", default-features = false, features = ["remote"] }
 # Keep this aligned with LanceDB's Arrow version.
 arrow-array = { version = "58.4", default-features = false }
-parquet = { version = "59.1", default-features = false, features = ["async"] }
+parquet = { version = "59.3.3", default-features = false, features = ["async"] }
 redb = { version = "3.1", default-features = false }
 sqlx = { version = "0.9", features = [
   "postgres",
