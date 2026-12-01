@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796117489174,
+  "lastUpdate": 1796119152781,
   "repoUrl": "https://github.com/bosun-ai/swiftide",
   "entries": {
     "Rust Benchmark": [
@@ -38747,6 +38747,114 @@ window.BENCHMARK_DATA = {
             "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
             "value": 2092902,
             "range": "± 4207",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "82875882+pcbeingused33@users.noreply.github.com",
+            "name": "Alex Castillo González",
+            "username": "pcbeingused33"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "94e303ae7e09640855dda1cbabecfba445ff8141",
+          "message": "fix(anthropic): default prompt model to a currently served Claude model (#1253)\n\nThe Anthropic integration's `Options::default()` sets `prompt_model` to\n`claude-3-5-sonnet-20241022`, which Anthropic has retired.\n`Anthropic::builder().build()` without a call to `default_prompt_model`\ntherefore produces a client whose `simple_prompt` / chat completion\nrequests name a model the API no longer serves.\n\nThis change defaults `prompt_model` to `claude-sonnet-5-5`. Callers that\nset `default_prompt_model` are unaffected; no API or schema changes.\n\nTest: adds `anthropic::tests::test_default_prompt_model_is_not_retired`,\nwhich builds an `Anthropic` without a model and checks the default.\n\n```\ncargo test -p swiftide-integrations --features anthropic --lib anthropic::\n```\nThe new test fails on master (left: `claude-3-5-sonnet-20241022`) and\npasses with this change; the other 9 anthropic tests pass in both.\n\nThis change and its test were prepared with AI assistance.\n\n\n<!-- This is an auto-generated comment: release notes by coderabbit.ai\n-->\n\n<!-- coderabbit-ai-generated:v1 -->\n\n## Summary by CodeRabbit\n\n* **Updates**\n  * Changed the default Anthropic model to `claude-sonnet-5-5`.\n\n<!-- end of auto-generated comment: release notes by coderabbit.ai -->\n\nCo-authored-by: Timon Vonk <timonv@gmail.com>",
+          "timestamp": "2026-12-01T09:49:20Z",
+          "tree_id": "8ae01fa64e86706eab88db57e24735ceb8193a3b",
+          "url": "https://github.com/bosun-ai/swiftide/commit/94e303ae7e09640855dda1cbabecfba445ff8141"
+        },
+        "date": 1796119150264,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "load_1",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "load_10",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "run_local_pipeline",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redis",
+            "value": 499832,
+            "range": "± 38820",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redb",
+            "value": 144785,
+            "range": "± 10964",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/8",
+            "value": 1502,
+            "range": "± 1625",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/32",
+            "value": 5617,
+            "range": "± 6040",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/128",
+            "value": 21398,
+            "range": "± 20642",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/2",
+            "value": 4144374,
+            "range": "± 26279",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/2",
+            "value": 2073192,
+            "range": "± 6726",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/8",
+            "value": 16563780,
+            "range": "± 111941",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/8",
+            "value": 2081456,
+            "range": "± 4107",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/32",
+            "value": 66284007,
+            "range": "± 197656",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
+            "value": 2095534,
+            "range": "± 6703",
             "unit": "ns/iter"
           }
         ]
