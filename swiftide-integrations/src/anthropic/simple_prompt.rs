@@ -1,5 +1,8 @@
 use anyhow::Context as _;
-use async_anthropic::{errors::AnthropicError, types::CreateMessagesRequestBuilder};
+use async_anthropic::{
+    errors::AnthropicError,
+    types::{CreateMessagesRequestBuilder, MessageContent},
+};
 use async_trait::async_trait;
 use swiftide_core::{
     chat_completion::{Usage, errors::LanguageModelError},
@@ -75,17 +78,18 @@ impl SimplePrompt for Anthropic {
             }
         }
 
-        let message = response
-            .messages()
-            .into_iter()
-            .next()
+        let content = response
+            .content
+            .and_then(|content| content.into_iter().next())
             .context("No messages in response")
             .map_err(LanguageModelError::permanent)?;
 
-        message
-            .text()
-            .context("No text in response")
-            .map_err(LanguageModelError::permanent)
+        let MessageContent::Text(text) = content else {
+            return Err(LanguageModelError::permanent(anyhow::anyhow!(
+                "No text in response"
+            )));
+        };
+        Ok(text.text)
     }
 }
 

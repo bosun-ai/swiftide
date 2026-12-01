@@ -1,19 +1,17 @@
-use futures_util::{StreamExt as _, TryStreamExt as _, stream};
-use std::sync::{Arc, Mutex};
+use futures_util::{StreamExt as _, stream};
 
 use anyhow::{Context as _, Result};
 use async_anthropic::types::{
-    ContentBlockDelta, CreateMessagesRequestBuilder, Message, MessageBuilder, MessageContent,
-    MessageContentList, MessageRole, MessagesStreamEvent, Tool as AnthropicTool, ToolChoice,
-    ToolResultBuilder, ToolUseBuilder,
+    ContentBlockDelta, CreateMessagesRequest, CreateMessagesRequestBuilder, Message,
+    MessageContent, MessageContentList, MessageRole, MessagesStreamEvent, Text,
+    Tool as AnthropicTool, ToolChoice, ToolResult, ToolUse,
 };
 use async_trait::async_trait;
-use serde_json::Value;
 use swiftide_core::{
     ChatCompletion, ChatCompletionStream,
     chat_completion::{
-        ChatCompletionRequest, ChatCompletionResponse, ChatMessage, ToolCall, ToolOutput, ToolSpec,
-        Usage, UsageBuilder, errors::LanguageModelError,
+        ChatCompletionRequest, ChatCompletionResponse, ChatMessage, ChatMessageContentPart,
+        ToolCall, ToolOutput, ToolSpec, Usage, errors::LanguageModelError,
     },
 };
 
@@ -31,9 +29,7 @@ impl ChatCompletion for Anthropic {
         request: &ChatCompletionRequest<'_>,
     ) -> Result<ChatCompletionResponse, LanguageModelError> {
         let model = &self.default_options.prompt_model;
-        let request = self
-            .build_request(request)
-            .and_then(|b| b.build().map_err(LanguageModelError::permanent))?;
+        let request = self.build_request(request)?;
 
         tracing::debug!(
             model = &model,
@@ -53,73 +49,61 @@ impl ChatCompletion for Anthropic {
             "[ChatCompletion] Response from anthropic"
         );
 
-        let maybe_tool_calls = response
-            .messages()
-            .iter()
-            .flat_map(Message::tool_uses)
-            .map(|atool| {
-                ToolCall::builder()
-                    .id(atool.id)
-                    .name(atool.name)
-                    .args(atool.input.to_string())
-                    .build()
-                    .expect("infallible")
-            })
-            .collect::<Vec<_>>();
-        let maybe_tool_calls = if maybe_tool_calls.is_empty() {
-            None
-        } else {
-            Some(maybe_tool_calls)
-        };
+        let mut message = None;
+        let mut tool_calls = Vec::new();
+        for content in response.content.into_iter().flatten() {
+            match content {
+                MessageContent::Text(text) if message.is_none() => message = Some(text.text),
+                MessageContent::ToolUse(tool) => tool_calls.push(
+                    ToolCall::builder()
+                        .id(tool.id)
+                        .name(tool.name)
+                        .args(tool.input.to_string())
+                        .build()
+                        .expect("infallible"),
+                ),
+                _ => {}
+            }
+        }
 
-        let mut builder = ChatCompletionResponse::builder()
-            .maybe_message(response.messages().iter().find_map(Message::text))
-            .maybe_tool_calls(maybe_tool_calls)
-            .to_owned();
+        let usage = response.usage.map(|usage| {
+            let prompt_tokens = usage.input_tokens.unwrap_or_default();
+            let completion_tokens = usage.output_tokens.unwrap_or_default();
+            Usage {
+                prompt_tokens,
+                completion_tokens,
+                total_tokens: prompt_tokens + completion_tokens,
+                details: None,
+            }
+        });
 
-        if let Some(usage) = &response.usage {
-            let input_tokens = usage.input_tokens.unwrap_or_default();
-            let output_tokens = usage.output_tokens.unwrap_or_default();
-            let total_tokens = input_tokens + output_tokens;
-
+        if let Some(usage) = &usage {
             #[cfg(feature = "metrics")]
             emit_usage(
                 model,
-                input_tokens.into(),
-                output_tokens.into(),
-                total_tokens.into(),
+                usage.prompt_tokens.into(),
+                usage.completion_tokens.into(),
+                usage.total_tokens.into(),
                 self.metric_metadata.as_ref(),
             );
 
-            let usage = Usage {
-                prompt_tokens: input_tokens,
-                completion_tokens: output_tokens,
-                total_tokens,
-                details: None,
-            };
             if let Some(callback) = &self.on_usage {
-                callback(&usage).await?;
+                callback(usage).await?;
             }
-
-            let usage = UsageBuilder::default()
-                .prompt_tokens(input_tokens)
-                .completion_tokens(output_tokens)
-                .total_tokens(total_tokens)
-                .build()
-                .map_err(LanguageModelError::permanent)?;
-
-            builder.usage(usage);
         }
-        builder.build().map_err(LanguageModelError::from)
+
+        Ok(ChatCompletionResponse {
+            message,
+            tool_calls: (!tool_calls.is_empty()).then_some(tool_calls),
+            usage,
+            ..Default::default()
+        })
     }
 
     #[tracing::instrument(skip_all)]
     async fn complete_stream(&self, request: &ChatCompletionRequest<'_>) -> ChatCompletionStream {
         let model = &self.default_options.prompt_model;
-        let request = match self
-            .build_request(request)
-            .and_then(|b| b.build().map_err(LanguageModelError::permanent))
-        {
+        let request = match self.build_request(request) {
             Ok(request) => request,
             Err(e) => {
                 return e.into();
@@ -132,57 +116,55 @@ impl ChatCompletion for Anthropic {
             "[ChatCompletion] Request to anthropic"
         );
 
-        let response = self.client.messages().create_stream(request).await;
-
-        let accumulating_response = Arc::new(Mutex::new(ChatCompletionResponse::default()));
-        let final_response = Arc::clone(&accumulating_response);
+        let source = self.client.messages().create_stream(request).await;
         #[cfg(feature = "metrics")]
         let model = model.clone();
         #[cfg(feature = "metrics")]
         let metric_metadata = self.metric_metadata.clone();
+        let on_usage = self.on_usage.clone();
 
-        let maybe_usage_callback = self.on_usage.clone();
-
-        response
-            .map_ok(move |chunk| {
-                let accumulating_response = Arc::clone(&accumulating_response);
-
-                let mut lock = accumulating_response.lock().unwrap();
-
-                append_delta_from_chunk(&chunk, &mut lock);
-                lock.clone()
-            })
-            .map_err(LanguageModelError::permanent)
-            .chain(
-                stream::iter(vec![final_response]).map(move |final_response| {
-                    if let Some(usage) = final_response.lock().unwrap().usage.as_ref() {
-                        let usage = usage.clone();
-
-                        if let Some(callback) = maybe_usage_callback.as_ref() {
-                            let usage = usage.clone();
-                            let callback = callback.clone();
-
-                            tokio::spawn(async move {
-                                if let Err(e) = callback(&usage).await {
-                                    tracing::error!("Error in on_usage callback: {}", e);
-                                }
-                            });
+        let report_usage = move |response: &ChatCompletionResponse| {
+            if let Some(usage) = &response.usage {
+                if let Some(callback) = on_usage {
+                    let usage = usage.clone();
+                    tokio::spawn(async move {
+                        if let Err(error) = callback(&usage).await {
+                            tracing::error!(%error, "Error in on_usage callback");
                         }
+                    });
+                }
 
-                        #[cfg(feature = "metrics")]
-                        emit_usage(
-                            &model,
-                            usage.prompt_tokens.into(),
-                            usage.completion_tokens.into(),
-                            usage.total_tokens.into(),
-                            metric_metadata.as_ref(),
-                        );
-                    }
+                #[cfg(feature = "metrics")]
+                emit_usage(
+                    &model,
+                    usage.prompt_tokens.into(),
+                    usage.completion_tokens.into(),
+                    usage.total_tokens.into(),
+                    metric_metadata.as_ref(),
+                );
+            }
+        };
 
-                    Ok(final_response.lock().unwrap().clone())
-                }),
-            )
-            .boxed()
+        stream::unfold(
+            Some((source, ChatCompletionResponse::default(), report_usage)),
+            |state| async move {
+                let (mut source, mut response, report_usage) = state?;
+                if let Some(event) = source.next().await {
+                    let snapshot = event
+                        .map(|chunk| {
+                            append_delta_from_chunk(&chunk, &mut response);
+                            response.clone()
+                        })
+                        .map_err(LanguageModelError::permanent);
+                    Some((snapshot, Some((source, response, report_usage))))
+                } else {
+                    report_usage(&response);
+                    Some((Ok(response), None))
+                }
+            },
+        )
+        .fuse()
+        .boxed()
     }
 }
 
@@ -257,23 +239,23 @@ impl Anthropic {
     fn build_request(
         &self,
         request: &ChatCompletionRequest<'_>,
-    ) -> Result<async_anthropic::types::CreateMessagesRequestBuilder, LanguageModelError> {
-        let model = &self.default_options.prompt_model;
-        let mut messages = request.messages().to_vec();
+    ) -> Result<CreateMessagesRequest, LanguageModelError> {
+        let mut system = None;
+        let messages = request.messages().iter().filter(|&message| match message {
+            ChatMessage::System(text) if system.is_none() => {
+                system = Some(text.as_str());
+                false
+            }
+            _ => true,
+        });
+        let messages = messages_to_anthropic(messages)?;
 
-        let maybe_system = messages
-            .iter()
-            .position(ChatMessage::is_system)
-            .map(|idx| messages.remove(idx));
+        let mut anthropic_request = CreateMessagesRequestBuilder::default();
+        anthropic_request
+            .model(&self.default_options.prompt_model)
+            .messages(messages);
 
-        let messages = messages_to_antropic(&messages)?;
-
-        let mut anthropic_request = CreateMessagesRequestBuilder::default()
-            .model(model)
-            .messages(messages)
-            .to_owned();
-
-        if let Some(ChatMessage::System(system)) = maybe_system {
+        if let Some(system) = system {
             anthropic_request.system(system);
         }
 
@@ -289,34 +271,35 @@ impl Anthropic {
                 .tool_choice(ToolChoice::Auto);
         }
 
-        Ok(anthropic_request)
+        anthropic_request
+            .build()
+            .map_err(LanguageModelError::permanent)
     }
 }
 
-fn messages_to_antropic(messages: &[ChatMessage]) -> Result<Vec<Message>> {
-    let mut anthropic_messages = Vec::with_capacity(messages.len());
-    let mut messages = messages.iter().peekable();
+fn messages_to_anthropic<'a>(
+    messages: impl Iterator<Item = &'a ChatMessage>,
+) -> Result<Vec<Message>> {
+    let mut anthropic_messages = Vec::with_capacity(messages.size_hint().1.unwrap_or_default());
+    let mut messages = messages.peekable();
 
     while let Some(message) = messages.next() {
         match message {
             ChatMessage::ToolOutput(tool_call, tool_output) => {
-                let mut content = vec![tool_result_to_anthropic(tool_call, tool_output)?];
+                let mut content = vec![tool_result_to_anthropic(tool_call, tool_output).into()];
 
                 while let Some(ChatMessage::ToolOutput(tool_call, tool_output)) = messages.peek() {
-                    content.push(tool_result_to_anthropic(tool_call, tool_output)?);
+                    content.push(tool_result_to_anthropic(tool_call, tool_output).into());
                     messages.next();
                 }
 
-                anthropic_messages.push(
-                    MessageBuilder::default()
-                        .role(MessageRole::User)
-                        .content(MessageContentList(content))
-                        .build()
-                        .context("Failed to build message")?,
-                );
+                anthropic_messages.push(Message {
+                    role: MessageRole::User,
+                    content: MessageContentList(content),
+                });
             }
             _ => {
-                if let Some(message) = message_to_antropic(message)? {
+                if let Some(message) = message_to_anthropic(message)? {
                     anthropic_messages.push(message);
                 }
             }
@@ -326,83 +309,67 @@ fn messages_to_antropic(messages: &[ChatMessage]) -> Result<Vec<Message>> {
     Ok(anthropic_messages)
 }
 
-fn tool_result_to_anthropic(
-    tool_call: &ToolCall,
-    tool_output: &ToolOutput,
-) -> Result<MessageContent> {
-    Ok(ToolResultBuilder::default()
-        .tool_use_id(tool_call.id())
-        .content(tool_output.content().unwrap_or("Success"))
-        .build()?
-        .into())
+fn tool_result_to_anthropic(tool_call: &ToolCall, tool_output: &ToolOutput) -> ToolResult {
+    ToolResult {
+        tool_use_id: tool_call.id().to_owned(),
+        content: Some(tool_output.content().unwrap_or("Success").to_owned()),
+        ..Default::default()
+    }
 }
 
-#[allow(clippy::items_after_statements)]
-fn message_to_antropic(message: &ChatMessage) -> Result<Option<Message>> {
-    let mut builder = MessageBuilder::default().role(MessageRole::User).to_owned();
+fn message_to_anthropic(message: &ChatMessage) -> Result<Option<Message>> {
+    let mut role = MessageRole::User;
 
-    match message {
-        ChatMessage::ToolOutput(tool_call, tool_output) => builder.content(MessageContentList(
-            vec![tool_result_to_anthropic(tool_call, tool_output)?],
-        )),
-        ChatMessage::Summary(msg) | ChatMessage::System(msg) => builder.content(msg.as_str()),
-        ChatMessage::User(content) => builder.content(content.as_str()),
+    let content = match message {
+        ChatMessage::ToolOutput(tool_call, tool_output) => {
+            tool_result_to_anthropic(tool_call, tool_output).into()
+        }
+        ChatMessage::Summary(text) | ChatMessage::System(text) | ChatMessage::User(text) => {
+            text.as_str().into()
+        }
         ChatMessage::UserWithParts(parts) => {
-            if parts.iter().any(|part| {
-                !matches!(
-                    part,
-                    swiftide_core::chat_completion::ChatMessageContentPart::Text { .. }
-                )
-            }) {
-                anyhow::bail!("Anthropic chat completions only support text message parts");
+            let mut text_parts = Vec::with_capacity(parts.len());
+            for part in parts {
+                let ChatMessageContentPart::Text { text } = part else {
+                    anyhow::bail!("Anthropic chat completions only support text message parts");
+                };
+                text_parts.push(text.as_str());
             }
-            let text_parts = parts
-                .iter()
-                .filter_map(|part| match part {
-                    swiftide_core::chat_completion::ChatMessageContentPart::Text { text } => {
-                        Some(text.as_ref())
-                    }
-                    swiftide_core::chat_completion::ChatMessageContentPart::Image { .. }
-                    | swiftide_core::chat_completion::ChatMessageContentPart::Document { .. }
-                    | swiftide_core::chat_completion::ChatMessageContentPart::Audio { .. }
-                    | swiftide_core::chat_completion::ChatMessageContentPart::Video { .. } => None,
-                })
-                .collect::<Vec<_>>();
-            builder.content(text_parts.join(" "))
+            Text {
+                text: text_parts.join(" "),
+            }
+            .into()
         }
         ChatMessage::Assistant(content, tool_calls) => {
-            builder.role(MessageRole::Assistant);
+            role = MessageRole::Assistant;
 
             let mut content_list: Vec<MessageContent> = Vec::new();
 
-            if let Some(content) = content.as_ref() {
-                content_list.push(content.clone().into());
+            if let Some(content) = content.as_deref() {
+                content_list.push(content.into());
             }
 
-            if let Some(tool_calls) = tool_calls.as_ref() {
-                for tool_call in tool_calls {
-                    let tool_call = ToolUseBuilder::default()
-                        .id(tool_call.id())
-                        .name(tool_call.name())
-                        .input(tool_call.args().and_then(|v| v.parse::<Value>().ok()))
-                        .build()?;
-
-                    content_list.push(tool_call.into());
-                }
-            }
+            content_list.extend(tool_calls.iter().flatten().map(|tool_call| {
+                MessageContent::ToolUse(ToolUse {
+                    id: tool_call.id().to_owned(),
+                    name: tool_call.name().to_owned(),
+                    input: tool_call
+                        .args()
+                        .and_then(|args| args.parse().ok())
+                        .unwrap_or_default(),
+                })
+            }));
 
             if content_list.is_empty() {
                 return Ok(None);
             }
 
-            let content_list = MessageContentList(content_list);
-
-            builder.content(content_list)
+            MessageContentList(content_list)
         }
         ChatMessage::Reasoning(_) => return Ok(None),
     };
 
-    builder.build().context("Failed to build message").map(Some)
+    Ok(Some(Message { role, content }))
 }
 
 fn tools_to_anthropic(spec: &ToolSpec) -> Result<AnthropicTool> {
@@ -421,8 +388,9 @@ fn tools_to_anthropic(spec: &ToolSpec) -> Result<AnthropicTool> {
 mod tests {
 
     use super::*;
+    use futures_util::TryStreamExt as _;
     use schemars::{JsonSchema, schema_for};
-    use serde_json::json;
+    use serde_json::{Value, json};
     use swiftide_core::{
         AgentContext, Tool,
         chat_completion::{ChatCompletionRequest, ChatMessage},
@@ -625,7 +593,7 @@ mod tests {
         );
         assert!(result.tool_calls.is_some());
 
-        let Some(tool_call) = result.tool_calls.and_then(|f| f.first().cloned()) else {
+        let Some(tool_call) = result.tool_calls.as_deref().and_then(|calls| calls.first()) else {
             panic!("No tool call found")
         };
         assert_eq!(tool_call.name(), "get_weather");
@@ -649,7 +617,7 @@ mod tests {
             .build()
             .unwrap();
 
-        let built = client.build_request(&request).unwrap().build().unwrap();
+        let built = client.build_request(&request).unwrap();
         let tool_names = built
             .tools
             .expect("tools present")
@@ -781,7 +749,7 @@ mod tests {
     }
 
     #[test]
-    fn test_build_request_groups_adjacent_tool_outputs() {
+    fn test_build_request_groups_tool_outputs_after_extracting_system_prompt() {
         let first_tool = ToolCall::builder()
             .id("tool_1")
             .name("shell_command")
@@ -795,24 +763,18 @@ mod tests {
             .build()
             .unwrap();
 
-        let request = ChatCompletionRequest::builder()
-            .messages(vec![
-                ChatMessage::Assistant(None, Some(vec![first_tool.clone(), second_tool.clone()])),
-                ChatMessage::new_tool_output(
-                    first_tool,
-                    ToolOutput::Text("pwd output".to_string()),
-                ),
-                ChatMessage::new_tool_output(
-                    second_tool,
-                    ToolOutput::Text("git output".to_string()),
-                ),
-            ])
-            .build()
-            .unwrap();
+        let messages = [
+            ChatMessage::Assistant(None, Some(vec![first_tool.clone(), second_tool.clone()])),
+            ChatMessage::new_tool_output(first_tool, ToolOutput::Text("pwd output".to_string())),
+            ChatMessage::System("system prompt".to_owned()),
+            ChatMessage::new_tool_output(second_tool, ToolOutput::Text("git output".to_string())),
+        ];
+        let request = ChatCompletionRequest::from(messages.as_slice());
 
         let client = Anthropic::builder().build().unwrap();
-        let built = client.build_request(&request).unwrap().build().unwrap();
+        let built = client.build_request(&request).unwrap();
 
+        assert_eq!(built.system.as_deref(), Some("system prompt"));
         assert_eq!(built.messages.len(), 2);
         assert_eq!(built.messages[1].content.len(), 2);
     }
@@ -842,6 +804,9 @@ mod tests {
             event: content_block_stop
             data: {"type":"content_block_stop","index":1}
 
+            event: message_delta
+            data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"input_tokens":10,"output_tokens":2}}
+
             event: message_stop
             data: {"type":"message_stop"}
 
@@ -854,6 +819,7 @@ mod tests {
             .mount(&server)
             .await;
 
+        let (usage_sender, mut usage_receiver) = tokio::sync::mpsc::unbounded_channel();
         let client = Anthropic::builder()
             .client(
                 async_anthropic::Client::builder()
@@ -861,6 +827,10 @@ mod tests {
                     .build()
                     .unwrap(),
             )
+            .on_usage(move |usage| {
+                usage_sender.send(usage.total_tokens)?;
+                Ok(())
+            })
             .build()
             .unwrap();
         let request = ChatCompletionRequest::builder()
@@ -874,9 +844,19 @@ mod tests {
             .try_collect()
             .await
             .unwrap();
+        let final_response = responses.last().unwrap();
+        assert_eq!(final_response.message(), Some("visible response"));
+        assert_eq!(final_response.usage.as_ref().unwrap().total_tokens, 12);
+        assert!(
+            responses
+                .iter()
+                .all(|response| response.id == final_response.id)
+        );
         assert_eq!(
-            responses.last().unwrap().message(),
-            Some("visible response")
+            tokio::time::timeout(std::time::Duration::from_secs(2), usage_receiver.recv())
+                .await
+                .unwrap(),
+            Some(12),
         );
     }
 
