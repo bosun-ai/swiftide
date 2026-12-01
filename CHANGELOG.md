@@ -2,6 +2,55 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.34.1](https://github.com/bosun-ai/swiftide/compare/v0.34.0...v0.34.1) - 2026-12-01
+
+### New features
+
+- [105036f](https://github.com/bosun-ai/swiftide/commit/105036fbde99dbc1cb8463e3ca91c1ce2eb7ea00) *(agents)*  Choose what happens when toolboxes share a tool name ([#1240](https://github.com/bosun-ai/swiftide/pull/1240))
+
+- [f556e2a](https://github.com/bosun-ai/swiftide/commit/f556e2ac1e706b1c5dec41b304abce99556183d4) *(integrations)*  Add standalone Mistral client ([#1213](https://github.com/bosun-ai/swiftide/pull/1213))
+
+### Bug fixes
+
+- [d3e85ea](https://github.com/bosun-ai/swiftide/commit/d3e85ea5294418e17b56523ac79c0785bf501d28) *(agents)*  Keep the first toolbox's tool when toolboxes share a tool name ([#1239](https://github.com/bosun-ai/swiftide/pull/1239))
+
+- [fd14bf0](https://github.com/bosun-ai/swiftide/commit/fd14bf02ecedd5b305951fcb99a0b5834215593b) *(agents)*  Upgrade rmcp to 3.9 for RUSTSEC-2026-0457 and RUSTSEC-2026-0462 ([#1235](https://github.com/bosun-ai/swiftide/pull/1235))
+
+- [94e303a](https://github.com/bosun-ai/swiftide/commit/94e303ae7e09640855dda1cbabecfba445ff8141) *(anthropic)*  Default prompt model to a currently served Claude model ([#1253](https://github.com/bosun-ai/swiftide/pull/1253))
+
+- [c675aa3](https://github.com/bosun-ai/swiftide/commit/c675aa3087899d112b54423914a921e300b3a3e1) *(ci)*  Keep crate publishing independent of release planning ([#1261](https://github.com/bosun-ai/swiftide/pull/1261))
+
+- [36de7b1](https://github.com/bosun-ai/swiftide/commit/36de7b1363812551b0c1a0012e9ad223cedd40cc) *(deps)*  Require patched zlib, Parquet, and URL versions ([#1252](https://github.com/bosun-ai/swiftide/pull/1252))
+
+- [92e1a30](https://github.com/bosun-ai/swiftide/commit/92e1a30fe2711ac8f867e061e4afa8bbaa6890fc) *(duckdb)*  Keep node cache usable after clearing ([#1247](https://github.com/bosun-ai/swiftide/pull/1247))
+
+- [e260fcb](https://github.com/bosun-ai/swiftide/commit/e260fcb7c793235afa843f1835dbf16ef5f9f718) *(openai)*  Keep usage details when streaming chat completions
+
+- [acaa9e2](https://github.com/bosun-ai/swiftide/commit/acaa9e2afa873f8201ec44cfe31ccdcd82ee2835) *(redis)*  Keep another instance's UUID-keyed history on clear
+
+- [749749d](https://github.com/bosun-ai/swiftide/commit/749749dffb33374634c7bdb60a94fa03b8de20ae) *(redis)*  Unlink cleared node keys and tighten the UUID filter
+
+- [4c5c052](https://github.com/bosun-ai/swiftide/commit/4c5c052946cf102f6ad72fd89ccedba3442e8012) *(redis)*  Clear cached node keys with scan
+
+### Miscellaneous
+
+- [643e3ee](https://github.com/bosun-ai/swiftide/commit/643e3ee9bbe9ed7f24ce3200b5aa336b66ea43f5) *(deps)*  Update async-anthropic to 0.7.0 ([#1260](https://github.com/bosun-ai/swiftide/pull/1260))
+
+- [0000000](https://github.com/bosun-ai/swiftide/commit/0000000)  Update Cargo.toml dependencies
+
+### Docs
+
+- [ad8372c](https://github.com/bosun-ai/swiftide/commit/ad8372cb84d18d3883d3edcac10fed6843f4493f)  Add a remote MCP document search example
+
+### Test
+
+- [238bcb1](https://github.com/bosun-ai/swiftide/commit/238bcb15850c465e19815206d8e39aefb1e4c435) *(redis)*  Clear through the instance owning the UUID-keyed history
+
+
+**Full Changelog**: https://github.com/bosun-ai/swiftide/compare/0.34.0...0.34.1
+
+
+
 ## [0.34.0](https://github.com/bosun-ai/swiftide/compare/v0.33.0...v0.34.0) - 2026-11-06
 
 ### New features
