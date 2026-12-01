@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796060497680,
+  "lastUpdate": 1796117489174,
   "repoUrl": "https://github.com/bosun-ai/swiftide",
   "entries": {
     "Rust Benchmark": [
@@ -38639,6 +38639,114 @@ window.BENCHMARK_DATA = {
             "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
             "value": 2118930,
             "range": "± 8335",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "timonv@gmail.com",
+            "name": "Timon Vonk",
+            "username": "timonv"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "643e3ee9bbe9ed7f24ce3200b5aa336b66ea43f5",
+          "message": "chore(deps): update async-anthropic to 0.7.0 (#1260)\n\n## Summary\n\nUpdate `async-anthropic` from 0.6.0 to 0.7.0. Swiftide now sends tool\ndefinitions through the SDK’s typed custom-tool API and continues\nstreaming visible text when an Anthropic response includes thinking\nevents. [Upstream release\nnotes](https://github.com/bosun-ai/async-anthropic/releases/tag/v0.7.0)\n\nApplications that pass their own client to `AnthropicBuilder::client`\nneed to build it with `async-anthropic` 0.7.\n\nThe adapter now borrows the chat history while building requests and\nmoves response content out of the SDK response. The stream owns its\naccumulated response and sends it at completion without a mutex or an\nextra copy.\n\n## Verification\n\n- All 10 Anthropic tests passed, including a mocked stream with thinking\nand signature events.\n- The Anthropic feature compiled with default features disabled.\n- Scoped Clippy, workspace formatting, and `git diff --check` passed.\n\n\n<!-- This is an auto-generated comment: release notes by coderabbit.ai\n-->\n<!-- coderabbit-ai-generated:v1 -->\n\n## Summary by CodeRabbit\n\n* **Improvements**\n* Anthropic chat completions now handle responses, tool calls, and usage\ninformation more consistently, including during streaming.\n  * Consecutive tool outputs are grouped into a single message.\n* **Bug Fixes**\n* Anthropic simple prompts now report a clear error when a response has\nno content or its first item isn’t text.\n* **Documentation**\n  * Updated guidance for configuring a custom Anthropic client.\n<!-- end of auto-generated comment: release notes by coderabbit.ai -->",
+          "timestamp": "2026-12-01T10:22:35+01:00",
+          "tree_id": "df897104fb0bf9aac26d188ecba3a16f6ba2b32c",
+          "url": "https://github.com/bosun-ai/swiftide/commit/643e3ee9bbe9ed7f24ce3200b5aa336b66ea43f5"
+        },
+        "date": 1796117486742,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "load_1",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "load_10",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "run_local_pipeline",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redis",
+            "value": 451129,
+            "range": "± 15879",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redb",
+            "value": 133460,
+            "range": "± 800",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/8",
+            "value": 1415,
+            "range": "± 1498",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/32",
+            "value": 5211,
+            "range": "± 4581",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/128",
+            "value": 20487,
+            "range": "± 16950",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/2",
+            "value": 4141211,
+            "range": "± 12873",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/2",
+            "value": 2074582,
+            "range": "± 6792",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/8",
+            "value": 16529470,
+            "range": "± 44449",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/8",
+            "value": 2079753,
+            "range": "± 3966",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/32",
+            "value": 66191168,
+            "range": "± 219288",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
+            "value": 2092902,
+            "range": "± 4207",
             "unit": "ns/iter"
           }
         ]
