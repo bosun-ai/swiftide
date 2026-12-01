@@ -1,8 +1,7 @@
 name: Release
 
 permissions:
-  pull-requests: write
-  contents: write
+  contents: read
 
 on:
   push:
@@ -10,8 +9,8 @@ on:
       - master
 
 jobs:
-  release-swiftide:
-    name: Crates.io
+  publish:
+    name: Publish to crates.io
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -23,25 +22,53 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
       - name: Install system dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libcurl4-openssl-dev
+          if ! pkg-config --exists libcurl; then
+            sudo apt-get -o Acquire::Retries=3 update
+            sudo apt-get -o Acquire::Retries=3 install -y libcurl4-openssl-dev
+          fi
       - name: Install Protoc
         uses: arduino/setup-protoc@v3
         with:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish release
+        uses: release-plz/action@v0.5
+        with:
+          command: release
+        env:
+          GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+
+  release-pr:
+    name: Update release PR
+    runs-on: ubuntu-latest
+    concurrency:
+      group: release-pr-${{ github.ref }}
+    steps:
+      - name: Checkout master
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
+          token: ${{ secrets.RELEASE_PLZ_TOKEN }}
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
       - name: Match package changelogs to the shared release tag
         shell: bash
         run: |
           set -euo pipefail
 
-          release_tag="$(git tag --list 'v*' --sort=-version:refname | head -n 1)"
-          test -n "$release_tag"
+          release_tag="$(git for-each-ref --merged HEAD --sort=-version:refname \
+            --count=1 --format='%(refname:short)' 'refs/tags/v[0-9]*')"
+          if [[ -z "$release_tag" ]]; then
+            exit 0
+          fi
           release_version="${release_tag#v}"
 
           cargo metadata --no-deps --format-version 1 |
             jq -r '.packages[] | select(.publish != []) | .name' |
             while read -r package; do
               status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+                --retry 3 --connect-timeout 10 --max-time 30 \
                 --user-agent 'swiftide-release-workflow' \
                 "https://crates.io/api/v1/crates/${package}/${release_version}")"
 
@@ -49,7 +76,7 @@ jobs:
                 200)
                   package_tag="${package}-v${release_version}"
                   git rev-parse --verify --quiet "refs/tags/${package_tag}" >/dev/null ||
-                    git tag "$package_tag" "$release_tag"
+                    git tag "$package_tag" "$release_tag^{commit}"
                   ;;
                 404) ;;
                 *)
@@ -58,9 +85,9 @@ jobs:
                   ;;
               esac
             done
-      - name: Run release-plz
-        uses: MarcoIeni/release-plz-action@v0.5
+      - name: Update release PR
+        uses: release-plz/action@v0.5
+        with:
+          command: release-pr
         env:
           GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-          GITHUB_REPO: ${{ github.repository }}
