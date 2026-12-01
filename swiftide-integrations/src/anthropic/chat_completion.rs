@@ -3,11 +3,12 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::{Context as _, Result};
 use async_anthropic::types::{
-    CreateMessagesRequestBuilder, Message, MessageBuilder, MessageContent, MessageContentList,
-    MessageRole, MessagesStreamEvent, ToolChoice, ToolResultBuilder, ToolUseBuilder,
+    ContentBlockDelta, CreateMessagesRequestBuilder, Message, MessageBuilder, MessageContent,
+    MessageContentList, MessageRole, MessagesStreamEvent, Tool as AnthropicTool, ToolChoice,
+    ToolResultBuilder, ToolUseBuilder,
 };
 use async_trait::async_trait;
-use serde_json::{Value, json};
+use serde_json::Value;
 use swiftide_core::{
     ChatCompletion, ChatCompletionStream,
     chat_completion::{
@@ -185,41 +186,41 @@ impl ChatCompletion for Anthropic {
     }
 }
 
-#[allow(clippy::collapsible_match)]
-fn append_delta_from_chunk(chunk: &MessagesStreamEvent, lock: &mut ChatCompletionResponse) {
+fn append_delta_from_chunk(chunk: &MessagesStreamEvent, response: &mut ChatCompletionResponse) {
     match chunk {
         MessagesStreamEvent::ContentBlockStart {
             index,
-            content_block,
-        } => match content_block {
-            MessageContent::ToolUse(tool_use) => {
-                lock.append_tool_call_delta(*index, Some(&tool_use.id), Some(&tool_use.name), None);
-            }
-            MessageContent::Text(text) => {
-                lock.append_message_delta(Some(&text.text));
-            }
-            MessageContent::ToolResult(_tool_result) => (),
-        },
-        MessagesStreamEvent::ContentBlockDelta { index, delta } => match delta {
-            async_anthropic::types::ContentBlockDelta::TextDelta { text } => {
-                lock.append_message_delta(Some(text));
-            }
-            async_anthropic::types::ContentBlockDelta::InputJsonDelta { partial_json } => {
-                lock.append_tool_call_delta(*index, None, None, Some(partial_json));
-            }
-        },
-        MessagesStreamEvent::MessageDelta { usage, .. } => {
-            if let Some(usage) = usage {
-                merge_cumulative_usage(lock, usage);
-            }
+            content_block: MessageContent::ToolUse(tool_use),
+        } => {
+            response.append_tool_call_delta(*index, Some(&tool_use.id), Some(&tool_use.name), None);
         }
-
+        MessagesStreamEvent::ContentBlockStart {
+            content_block: MessageContent::Text(text),
+            ..
+        } => {
+            response.append_message_delta(Some(&text.text));
+        }
+        MessagesStreamEvent::ContentBlockDelta {
+            delta: ContentBlockDelta::TextDelta { text },
+            ..
+        } => {
+            response.append_message_delta(Some(text));
+        }
+        MessagesStreamEvent::ContentBlockDelta {
+            index,
+            delta: ContentBlockDelta::InputJsonDelta { partial_json },
+        } => {
+            response.append_tool_call_delta(*index, None, None, Some(partial_json));
+        }
+        MessagesStreamEvent::MessageDelta {
+            usage: Some(usage), ..
+        } => merge_cumulative_usage(response, usage),
         MessagesStreamEvent::MessageStart { message, usage } => {
             if let Some(usage) = usage {
-                merge_cumulative_usage(lock, usage);
+                merge_cumulative_usage(response, usage);
             }
             if let Some(message_usage) = &message.usage {
-                merge_cumulative_usage(lock, message_usage);
+                merge_cumulative_usage(response, message_usage);
             }
         }
         _ => {}
@@ -404,24 +405,16 @@ fn message_to_antropic(message: &ChatMessage) -> Result<Option<Message>> {
     builder.build().context("Failed to build message").map(Some)
 }
 
-fn tools_to_anthropic(
-    spec: &ToolSpec,
-) -> Result<serde_json::value::Map<String, serde_json::Value>> {
-    let mut map = json!({
-        "name": &spec.name,
-        "description": &spec.description,
-    })
-    .as_object_mut()
-    .context("Failed to build tool")?
-    .to_owned();
-
-    let schema = AnthropicToolSchema::try_from(spec)
+fn tools_to_anthropic(spec: &ToolSpec) -> Result<AnthropicTool> {
+    let input_schema = AnthropicToolSchema::try_from(spec)
         .context("tool schema must be Anthropic compatible")?
         .into_value();
 
-    map.insert("input_schema".to_string(), schema);
-
-    Ok(map)
+    Ok(AnthropicTool::Custom {
+        name: spec.name.clone(),
+        description: Some(spec.description.clone()),
+        input_schema,
+    })
 }
 
 #[cfg(test)]
@@ -429,6 +422,7 @@ mod tests {
 
     use super::*;
     use schemars::{JsonSchema, schema_for};
+    use serde_json::json;
     use swiftide_core::{
         AgentContext, Tool,
         chat_completion::{ChatCompletionRequest, ChatMessage},
@@ -661,10 +655,10 @@ mod tests {
             .expect("tools present")
             .into_iter()
             .map(|tool| {
-                tool.get("name")
-                    .and_then(serde_json::Value::as_str)
-                    .expect("tool name")
-                    .to_owned()
+                let AnthropicTool::Custom { name, .. } = tool else {
+                    panic!("expected a custom tool");
+                };
+                name
             })
             .collect::<Vec<_>>();
 
@@ -744,12 +738,13 @@ mod tests {
         );
 
         let expected = json!({
+            "type": "custom",
             "name": "get_weather",
             "description": "Gets the weather",
             "input_schema": expected_schema,
         });
 
-        assert_eq!(serde_json::Value::Object(result), expected);
+        assert_eq!(serde_json::to_value(result).unwrap(), expected);
     }
 
     #[test]
@@ -761,11 +756,10 @@ mod tests {
             .build()
             .unwrap();
 
-        let result = tools_to_anthropic(&tool_spec).unwrap();
-        let input_schema = result
-            .get("input_schema")
-            .and_then(Value::as_object)
-            .expect("anthropic tool should contain input_schema");
+        let AnthropicTool::Custom { input_schema, .. } = tools_to_anthropic(&tool_spec).unwrap()
+        else {
+            panic!("expected a custom tool");
+        };
 
         assert_eq!(
             input_schema.get("type"),
@@ -823,6 +817,69 @@ mod tests {
         assert_eq!(built.messages[1].content.len(), 2);
     }
 
+    #[tokio::test]
+    async fn test_streaming_text_with_thinking_events() {
+        let server = MockServer::start().await;
+        let events = indoc::indoc! {r#"
+            event: content_block_start
+            data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}
+
+            event: content_block_delta
+            data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"model reasoning"}}
+
+            event: content_block_delta
+            data: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"signature"}}
+
+            event: content_block_stop
+            data: {"type":"content_block_stop","index":0}
+
+            event: content_block_start
+            data: {"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}
+
+            event: content_block_delta
+            data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"visible response"}}
+
+            event: content_block_stop
+            data: {"type":"content_block_stop","index":1}
+
+            event: message_stop
+            data: {"type":"message_stop"}
+
+        "#};
+        Mock::given(method("POST"))
+            .and(path("/v1/messages"))
+            .and(body_partial_json(json!({"stream": true})))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(events, "text/event-stream"))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let client = Anthropic::builder()
+            .client(
+                async_anthropic::Client::builder()
+                    .base_url(server.uri())
+                    .build()
+                    .unwrap(),
+            )
+            .build()
+            .unwrap();
+        let request = ChatCompletionRequest::builder()
+            .messages(vec![ChatMessage::User("hello".into())])
+            .build()
+            .unwrap();
+
+        let responses: Vec<_> = client
+            .complete_stream(&request)
+            .await
+            .try_collect()
+            .await
+            .unwrap();
+        assert_eq!(
+            responses.last().unwrap().message(),
+            Some("visible response")
+        );
+    }
+
     #[test]
     fn test_streaming_usage_is_not_double_counted() {
         let mut response = ChatCompletionResponse::default();
@@ -838,6 +895,7 @@ mod tests {
                 usage: Some(async_anthropic::types::Usage {
                     input_tokens: Some(25),
                     output_tokens: Some(1),
+                    ..Default::default()
                 }),
             },
             usage: None,
@@ -853,6 +911,7 @@ mod tests {
             usage: Some(async_anthropic::types::Usage {
                 input_tokens,
                 output_tokens: Some(output_tokens),
+                ..Default::default()
             }),
         };
         append_delta_from_chunk(&delta(Some(25), 15), &mut response);
