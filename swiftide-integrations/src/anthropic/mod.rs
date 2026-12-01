@@ -69,8 +69,7 @@ impl Default for Options {
 /// keeps the TLS policy the same for every integration.
 #[cfg(feature = "rustls")]
 fn default_client() -> async_anthropic::Client {
-    // Mirrors `async_anthropic::Client::default()` (async-anthropic 0.6), except for the HTTP
-    // client.
+    // Keep the upstream retry defaults when supplying a custom HTTP client.
     let backoff = backoff::ExponentialBackoffBuilder::default()
         .with_initial_interval(std::time::Duration::from_secs(15))
         .with_multiplier(2.0)
@@ -140,7 +139,8 @@ impl AnthropicBuilder {
 
     /// Sets the client for the `Anthropic` instance.
     ///
-    /// See the `async_anthropic::Client` documentation for more information.
+    /// Use the same `async-anthropic` version as Swiftide to construct the
+    /// [`async_anthropic::Client`].
     ///
     /// # Parameters
     /// - `client`: The `Anthropic` client to set.

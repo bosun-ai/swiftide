@@ -43,6 +43,8 @@ rmcp = { workspace = true, optional = true, default-features = false, features =
   "macros",
   "server",
 ] }
+# Require the patched URL version for RMCP's HTTP redirect policy.
+url = { version = "2.5.9", default-features = false, optional = true }
 
 [dev-dependencies]
 swiftide-core = { path = "../swiftide-core", features = ["test-utils"] }
@@ -64,6 +66,6 @@ cargo-args = ["-Zunstable-options", "-Zrustdoc-scrape-examples"]
 rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
-mcp = ["dep:rmcp"]
+mcp = ["dep:rmcp", "dep:url"]
 json-schema = ["swiftide-core/json-schema"]
 langfuse = []
