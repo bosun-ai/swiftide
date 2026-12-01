@@ -4,6 +4,11 @@ permissions:
   contents: read
 
 on:
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - .github/scripts/cargo-semver-checks
+      - release-plz.toml
   push:
     branches:
       - master
@@ -11,6 +16,7 @@ on:
 jobs:
   publish:
     name: Publish to crates.io
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -20,13 +26,15 @@ jobs:
           token: ${{ secrets.RELEASE_PLZ_TOKEN }}
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
-      - name: Install system dependencies
+      - &install-system-dependencies
+        name: Install system dependencies
         run: |
           if ! pkg-config --exists libcurl; then
             sudo apt-get -o Acquire::Retries=3 update
             sudo apt-get -o Acquire::Retries=3 install -y libcurl4-openssl-dev
           fi
-      - name: Install Protoc
+      - &install-protoc
+        name: Install Protoc
         uses: arduino/setup-protoc@v3
         with:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
@@ -43,15 +51,21 @@ jobs:
     runs-on: ubuntu-latest
     concurrency:
       group: release-pr-${{ github.ref }}
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_INCREMENTAL: 0
     steps:
-      - name: Checkout master
+      - name: Checkout repository
         uses: actions/checkout@v6
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ github.event_name == 'push' && github.ref || github.sha }}
           fetch-depth: 0
-          token: ${{ secrets.RELEASE_PLZ_TOKEN }}
+          token: ${{ github.event_name == 'push' && secrets.RELEASE_PLZ_TOKEN || github.token }}
+          persist-credentials: ${{ github.event_name == 'push' }}
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+      - *install-system-dependencies
+      - *install-protoc
       - name: Match package changelogs to the shared release tag
         shell: bash
         run: |
@@ -85,9 +99,27 @@ jobs:
                   ;;
               esac
             done
-      - name: Update release PR
-        uses: release-plz/action@v0.5
+      - name: Install release tools
+        uses: taiki-e/install-action@v2
         with:
-          command: release-pr
+          tool: release-plz@0.4.3,cargo-semver-checks@0.51.0
+      - name: Configure release author
+        if: github.event_name == 'push'
+        uses: release-plz/git-config@59144859caf016f8b817a2ac9b051578729173c4
         env:
           GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
+      - name: Prepare release
+        env:
+          GIT_TOKEN: ${{ github.event_name == 'push' && secrets.RELEASE_PLZ_TOKEN || '' }}
+          CARGO_TARGET_DIR: ${{ runner.temp }}/release-current
+          SEMVER_BASELINE_TARGET_DIR: ${{ runner.temp }}/release-baseline
+        run: |
+          SEMVER_CHECKS_BIN="$(command -v cargo-semver-checks)"
+          export SEMVER_CHECKS_BIN
+          export PATH="$PWD/.github/scripts:$PATH"
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            release-plz release-pr
+          else
+            unset GIT_TOKEN
+            release-plz update
+          fi

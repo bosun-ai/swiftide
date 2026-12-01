@@ -6,10 +6,6 @@ changelog_update = false
 git_tag_enable = false
 git_release_enable = false
 release_always = false
-# cargo-semver-checks resolves dependencies without the release lockfile. Use
-# conventional commits for version bumps so changes in old dependencies can't
-# stop release planning. Mark breaking changes with `!` or `BREAKING CHANGE`.
-semver_check = false
 # swiftide-tasks is unpublished and shares the root README. Five relevant path commits exist
 # after v0.32.1; release-plz ignores this limit once the crate has been published.
 max_analyze_commits = 5
