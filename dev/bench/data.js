@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796128563214,
+  "lastUpdate": 1796137409352,
   "repoUrl": "https://github.com/bosun-ai/swiftide",
   "entries": {
     "Rust Benchmark": [
@@ -38963,6 +38963,114 @@ window.BENCHMARK_DATA = {
             "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
             "value": 2097569,
             "range": "± 14981",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "155570396+SwabbieBosun@users.noreply.github.com",
+            "name": "Swabbie (Bosun)",
+            "username": "SwabbieBosun"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ac46f0852c36e120cb7819c7e241417eda7efcf0",
+          "message": "chore: release v0.34.1 (#1238)\n\n## 🤖 New release\n\n* `swiftide-core`: 0.34.0 -> 0.34.1 (✓ API compatible changes)\n* `swiftide-macros`: 0.34.0 -> 0.34.1\n* `swiftide-indexing`: 0.34.0 -> 0.34.1 (✓ API compatible changes)\n* `swiftide-tasks`: 0.34.0 -> 0.34.1 (✓ API compatible changes)\n* `swiftide-agents`: 0.34.0 -> 0.34.1 (✓ API compatible changes)\n* `swiftide-agents-contrib`: 0.34.0 -> 0.34.1 (✓ API compatible changes)\n* `swiftide-integrations`: 0.34.0 -> 0.34.1 (✓ API compatible changes)\n* `swiftide-langfuse`: 0.34.0 -> 0.34.1 (✓ API compatible changes)\n* `swiftide-query`: 0.34.0 -> 0.34.1 (✓ API compatible changes)\n* `swiftide`: 0.34.0 -> 0.34.1 (✓ API compatible changes)\n\n<details><summary><i><b>Changelog</b></i></summary><p>\n\n\n\n\n\n\n\n\n\n\n## `swiftide`\n\n<blockquote>\n\n##\n[0.34.1](https://github.com/bosun-ai/swiftide/compare/v0.34.0...v0.34.1)\n- 2026-12-01\n\n### New features\n\n-\n[105036f](https://github.com/bosun-ai/swiftide/commit/105036fbde99dbc1cb8463e3ca91c1ce2eb7ea00)\n*(agents)* Choose what happens when toolboxes share a tool name\n([#1240](https://github.com/bosun-ai/swiftide/pull/1240))\n\n-\n[f556e2a](https://github.com/bosun-ai/swiftide/commit/f556e2ac1e706b1c5dec41b304abce99556183d4)\n*(integrations)* Add standalone Mistral client\n([#1213](https://github.com/bosun-ai/swiftide/pull/1213))\n\n### Bug fixes\n\n-\n[d3e85ea](https://github.com/bosun-ai/swiftide/commit/d3e85ea5294418e17b56523ac79c0785bf501d28)\n*(agents)* Keep the first toolbox's tool when toolboxes share a tool\nname ([#1239](https://github.com/bosun-ai/swiftide/pull/1239))\n\n-\n[fd14bf0](https://github.com/bosun-ai/swiftide/commit/fd14bf02ecedd5b305951fcb99a0b5834215593b)\n*(agents)* Upgrade rmcp to 3.9 for RUSTSEC-2026-0457 and\nRUSTSEC-2026-0462\n([#1235](https://github.com/bosun-ai/swiftide/pull/1235))\n\n-\n[94e303a](https://github.com/bosun-ai/swiftide/commit/94e303ae7e09640855dda1cbabecfba445ff8141)\n*(anthropic)* Default prompt model to a currently served Claude model\n([#1253](https://github.com/bosun-ai/swiftide/pull/1253))\n\n-\n[c675aa3](https://github.com/bosun-ai/swiftide/commit/c675aa3087899d112b54423914a921e300b3a3e1)\n*(ci)* Keep crate publishing independent of release planning\n([#1261](https://github.com/bosun-ai/swiftide/pull/1261))\n\n-\n[36de7b1](https://github.com/bosun-ai/swiftide/commit/36de7b1363812551b0c1a0012e9ad223cedd40cc)\n*(deps)* Require patched zlib, Parquet, and URL versions\n([#1252](https://github.com/bosun-ai/swiftide/pull/1252))\n\n-\n[92e1a30](https://github.com/bosun-ai/swiftide/commit/92e1a30fe2711ac8f867e061e4afa8bbaa6890fc)\n*(duckdb)* Keep node cache usable after clearing\n([#1247](https://github.com/bosun-ai/swiftide/pull/1247))\n\n-\n[e260fcb](https://github.com/bosun-ai/swiftide/commit/e260fcb7c793235afa843f1835dbf16ef5f9f718)\n*(openai)* Keep usage details when streaming chat completions\n\n-\n[acaa9e2](https://github.com/bosun-ai/swiftide/commit/acaa9e2afa873f8201ec44cfe31ccdcd82ee2835)\n*(redis)* Keep another instance's UUID-keyed history on clear\n\n-\n[749749d](https://github.com/bosun-ai/swiftide/commit/749749dffb33374634c7bdb60a94fa03b8de20ae)\n*(redis)* Unlink cleared node keys and tighten the UUID filter\n\n-\n[4c5c052](https://github.com/bosun-ai/swiftide/commit/4c5c052946cf102f6ad72fd89ccedba3442e8012)\n*(redis)* Clear cached node keys with scan\n\n### Miscellaneous\n\n-\n[643e3ee](https://github.com/bosun-ai/swiftide/commit/643e3ee9bbe9ed7f24ce3200b5aa336b66ea43f5)\n*(deps)* Update async-anthropic to 0.7.0\n([#1260](https://github.com/bosun-ai/swiftide/pull/1260))\n\n- [0000000](https://github.com/bosun-ai/swiftide/commit/0000000) Update\nCargo.toml dependencies\n\n### Docs\n\n-\n[ad8372c](https://github.com/bosun-ai/swiftide/commit/ad8372cb84d18d3883d3edcac10fed6843f4493f)\nAdd a remote MCP document search example\n\n### Test\n\n-\n[238bcb1](https://github.com/bosun-ai/swiftide/commit/238bcb15850c465e19815206d8e39aefb1e4c435)\n*(redis)* Clear through the instance owning the UUID-keyed history\n\n\n**Full Changelog**:\nhttps://github.com/bosun-ai/swiftide/compare/0.34.0...0.34.1\n</blockquote>\n\n\n</p></details>\n\n---\nThis PR was generated with\n[release-plz](https://github.com/release-plz/release-plz/).",
+          "timestamp": "2026-12-01T15:51:01+01:00",
+          "tree_id": "94f021f09520184319820834a22fedf2884c6d4c",
+          "url": "https://github.com/bosun-ai/swiftide/commit/ac46f0852c36e120cb7819c7e241417eda7efcf0"
+        },
+        "date": 1796137406621,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "load_1",
+            "value": 1,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "load_10",
+            "value": 1,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "run_local_pipeline",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redis",
+            "value": 932550,
+            "range": "± 28677",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redb",
+            "value": 237037,
+            "range": "± 1609",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/8",
+            "value": 1879,
+            "range": "± 2278",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/32",
+            "value": 6744,
+            "range": "± 6431",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/128",
+            "value": 26287,
+            "range": "± 25441",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/2",
+            "value": 4160762,
+            "range": "± 24781",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/2",
+            "value": 2090886,
+            "range": "± 13089",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/8",
+            "value": 16658302,
+            "range": "± 81980",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/8",
+            "value": 2098744,
+            "range": "± 7133",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/32",
+            "value": 66608514,
+            "range": "± 231503",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
+            "value": 2118478,
+            "range": "± 3222",
             "unit": "ns/iter"
           }
         ]
