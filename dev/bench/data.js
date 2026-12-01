@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796119152781,
+  "lastUpdate": 1796128563214,
   "repoUrl": "https://github.com/bosun-ai/swiftide",
   "entries": {
     "Rust Benchmark": [
@@ -38855,6 +38855,114 @@ window.BENCHMARK_DATA = {
             "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
             "value": 2095534,
             "range": "± 6703",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "timonv@gmail.com",
+            "name": "Timon Vonk",
+            "username": "timonv"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c675aa3087899d112b54423914a921e300b3a3e1",
+          "message": "fix(ci): keep crate publishing independent of release planning (#1261)\n\n## Why\n\nEight consecutive master runs failed while preparing the next release\nPR. The API checker selected Spider 2.54.3 when rebuilding Swiftide\n0.34.0. That version removed an enum variant used by the published code.\nThe combined Release-plz action stopped before it could run the\npublisher.\n\n## What changes\n\n- Run release planning and publishing in independent jobs. Only the\npublisher receives the crates.io token.\n- Keep Release-plz's API checks and automatic version bump decisions.\nBuild the published API from the crate's packaged lockfile and give that\nrustdoc JSON to the checker. The checker still builds the current API.\n- Use the `2.54` Spider requirement. Existing\n`SPIDER_CLOUD_MODE=unblocker` settings fall back to Smart mode because\nSpider retired the old endpoint.\n- Validate changes to release automation on pull requests by running\n`release-plz update` without write credentials.\n\n## Verification\n\n- The checker accepted an unchanged public API and flagged a removed\nfunction as a breaking change when using a baseline built from the\nlockfile.\n- Actionlint and ShellCheck passed. Cargo confirmed the broader Spider\nrequirement works with the workspace lockfile.\n- Ran the full planner locally against crates.io. All nine checked\nlibraries passed API compatibility, and Release-plz generated the 0.34.1\nplan for all ten published crates.\n- The [release planning\ncheck](https://github.com/bosun-ai/swiftide/actions/runs/46636741792)\nruns the full comparison against crates.io.\n\n[Failed master\nrun](https://github.com/bosun-ai/swiftide/actions/runs/46620367519) ·\n[Spider upstream change](https://github.com/spider-rs/spider/pull/417) ·\n[Cargo SemVer Checks lockfile\nissue](https://github.com/obi1kenobi/cargo-semver-checks/issues/991)",
+          "timestamp": "2026-12-01T13:25:43+01:00",
+          "tree_id": "8f981d6d8c26d81ef3cf167c1b23f2edaa0ce609",
+          "url": "https://github.com/bosun-ai/swiftide/commit/c675aa3087899d112b54423914a921e300b3a3e1"
+        },
+        "date": 1796128561175,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "load_1",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "load_10",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "run_local_pipeline",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redis",
+            "value": 516808,
+            "range": "± 34957",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redb",
+            "value": 146556,
+            "range": "± 6614",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/8",
+            "value": 1579,
+            "range": "± 1641",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/32",
+            "value": 5833,
+            "range": "± 5735",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/128",
+            "value": 22612,
+            "range": "± 21371",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/2",
+            "value": 4143493,
+            "range": "± 25812",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/2",
+            "value": 2078130,
+            "range": "± 8572",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/8",
+            "value": 16593568,
+            "range": "± 65990",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/8",
+            "value": 2082945,
+            "range": "± 10358",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/32",
+            "value": 66308655,
+            "range": "± 162340",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
+            "value": 2097569,
+            "range": "± 14981",
             "unit": "ns/iter"
           }
         ]
