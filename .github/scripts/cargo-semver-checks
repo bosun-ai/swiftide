@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Release-plz passes the downloaded crate manifest as --baseline-root.
+# Build its API with its packaged lockfile so later dependency releases
+# can't break the comparison. The checker still builds and checks the current API.
+args=("$@")
+for ((index = 0; index + 1 < ${#args[@]}; index++)); do
+    if [[ "${args[index]}" != --baseline-root ]]; then
+        continue
+    fi
+
+    manifest="${args[index + 1]}"
+    if [[ -d "$manifest" ]]; then
+        manifest="$manifest/Cargo.toml"
+    fi
+    if [[ ! -f "$(dirname "$manifest")/Cargo.lock" ]]; then
+        break
+    fi
+
+    # Use the same toolchain for both rustdoc builds, including in Cargo's
+    # temporary project where the workspace's rust-toolchain.toml is absent.
+    RUSTUP_TOOLCHAIN="$(rustup show active-toolchain)"
+    export RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN%% *}"
+
+    library="$(cargo metadata --locked --no-deps --format-version 1 --manifest-path "$manifest" |
+        jq -er '.packages[0].targets[] | select(.kind | any(. == "lib" or . == "proc-macro")) | .name')"
+    RUSTC_BOOTSTRAP=1 RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--cap-lints=allow" \
+        cargo rustdoc --locked --manifest-path "$manifest" --lib --all-features \
+        --target-dir "$SEMVER_BASELINE_TARGET_DIR" -- \
+        -Z unstable-options --document-private-items --document-hidden-items \
+        --output-format=json --cap-lints=allow >&2
+    args[index]=--baseline-rustdoc
+    args[index + 1]="$SEMVER_BASELINE_TARGET_DIR/doc/$library.json"
+    break
+done
+
+exec "$SEMVER_CHECKS_BIN" "${args[@]}"

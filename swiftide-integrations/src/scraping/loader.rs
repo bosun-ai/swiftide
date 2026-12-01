@@ -57,8 +57,7 @@ fn spider_cloud_from_env() -> Option<SpiderCloudConfig> {
         return None;
     }
 
-    // Anything unrecognized falls through to `Smart`, which proxies and
-    // escalates to the unblocker only when it sees bot protection.
+    // Unrecognized values, including the retired `unblocker` mode, use `Smart`.
     let mode = match std::env::var("SPIDER_CLOUD_MODE")
         .unwrap_or_default()
         .trim()
@@ -67,7 +66,6 @@ fn spider_cloud_from_env() -> Option<SpiderCloudConfig> {
     {
         "proxy" => SpiderCloudMode::Proxy,
         "api" => SpiderCloudMode::Api,
-        "unblocker" => SpiderCloudMode::Unblocker,
         "fallback" => SpiderCloudMode::Fallback,
         _ => SpiderCloudMode::Smart,
     };
