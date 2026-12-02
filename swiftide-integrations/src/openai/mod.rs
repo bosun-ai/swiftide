@@ -847,6 +847,7 @@ mod test {
             r#type: Some("invalid_request_error".to_string()),
             param: Some("messages".to_string()),
             code: Some("context_length_exceeded".to_string()),
+            misalignment: None,
         };
 
         let openai_error = OpenAIError::ApiError(ApiErrorResponse {
@@ -870,6 +871,7 @@ mod test {
             r#type: Some("invalid_request_error".to_string()),
             param: Some("api_key".to_string()),
             code: Some("invalid_api_key".to_string()),
+            misalignment: None,
         };
 
         let openai_error = OpenAIError::ApiError(ApiErrorResponse {
@@ -892,6 +894,7 @@ mod test {
             r#type: Some("rate_limit_error".to_string()),
             param: None,
             code: None,
+            misalignment: None,
         };
 
         let openai_error = OpenAIError::ApiError(ApiErrorResponse {

@@ -308,7 +308,9 @@ mod openai_usage {
                 let details = PromptTokensDetails {
                     audio_tokens: details.audio_tokens,
                     cached_tokens: details.cached_tokens,
-                    cache_write_tokens: None,
+                    cache_write_tokens: details
+                        .cache_write_tokens
+                        .and_then(|tokens| u32::try_from(tokens).ok()),
                 };
                 if details.is_empty() {
                     None
