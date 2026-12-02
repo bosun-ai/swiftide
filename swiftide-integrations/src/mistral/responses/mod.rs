@@ -25,7 +25,7 @@ struct Response {
     output: Vec<r::OutputItem>,
     status: r::Status,
     usage: Option<r::ResponseUsage>,
-    error: Option<r::ErrorObject>,
+    error: Option<r::ResponseError>,
     incomplete_details: Option<Value>,
 }
 
@@ -57,10 +57,15 @@ fn response_error(code: Option<&str>, message: &str) -> LanguageModelError {
     }
 }
 
+fn sdk_response_error(error: &r::ResponseError) -> LanguageModelError {
+    let code = serde_json::to_value(&error.code).ok();
+    response_error(code.as_ref().and_then(Value::as_str), &error.message)
+}
+
 impl Response {
     fn into_completion(self) -> Result<ChatCompletionResponse> {
         if let Some(error) = self.error {
-            return Err(response_error(Some(&error.code), &error.message));
+            return Err(sdk_response_error(&error));
         }
         match self.status {
             r::Status::Completed => {

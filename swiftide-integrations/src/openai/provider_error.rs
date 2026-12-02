@@ -298,6 +298,7 @@ mod tests {
                 r#type: Some(error_type.to_owned()),
                 param: None,
                 code: code.map(str::to_owned),
+                misalignment: None,
             },
         })
     }

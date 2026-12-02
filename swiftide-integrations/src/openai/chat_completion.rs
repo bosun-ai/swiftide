@@ -102,7 +102,6 @@ impl<
 
         tracing::trace!(model, request = ?request, "Sending request to OpenAI");
 
-        let tracking_request = openai_request.clone();
         let body = request_body_with_extra_body(&openai_request, &self.default_options.extra_body)?;
         let response: CreateChatCompletionResponse = self
             .client
@@ -154,7 +153,7 @@ impl<
         self.track_completion(
             model,
             our_response.usage.as_ref(),
-            Some(&tracking_request),
+            Some(&openai_request),
             Some(&our_response),
         );
 
@@ -192,11 +191,8 @@ impl<
         let model_name = self
             .default_options
             .prompt_model
-            .clone()
+            .as_deref()
             .ok_or_else(|| LanguageModelError::permanent("Model not set"))?;
-
-        #[cfg(not(any(feature = "metrics", feature = "langfuse")))]
-        let _ = &model_name;
 
         let messages = request
             .messages()
@@ -207,7 +203,7 @@ impl<
         // Build the request to be sent to the OpenAI API.
         let mut openai_request = self
             .chat_completion_request_defaults()
-            .model(&model_name)
+            .model(model_name)
             .messages(messages)
             .stream(true)
             .stream_options(ChatCompletionStreamOptions {
@@ -247,11 +243,6 @@ impl<
             .await
             .map_err(openai_error_to_language_model_error)?;
 
-        let stream_full = self.stream_full;
-        let model_name_for_track = model_name.clone();
-        let self_for_stream = self.clone();
-        let tracking_request = openai_request;
-
         let span = if cfg!(feature = "langfuse") {
             tracing::info_span!("stream", langfuse.type = "GENERATION")
         } else {
@@ -259,95 +250,81 @@ impl<
         };
 
         let stream = stream::unfold(
-            (
+            Some((
                 response_stream,
                 ChatCompletionResponse::default(),
-                tracking_request.clone(),
-                false, // finished
-            ),
-            move |(mut response_stream, mut state, tracking_request, finished)| {
-                let stream_full = stream_full;
-                let self_for_stream = self_for_stream.clone();
-                let model_name_for_track = model_name_for_track.clone();
-                async move {
-                    if finished {
-                        return None;
-                    }
+                openai_request,
+                self.clone(),
+            )),
+            |state| async move {
+                let (mut response_stream, mut state, tracking_request, client) = state?;
 
-                    match response_stream.next().await {
-                        Some(Ok(chunk)) => {
-                            let delta_message = chunk
-                                .choices
-                                .first()
-                                .and_then(|d| d.delta.content.as_deref());
-                            let delta_tool_calls = chunk
-                                .choices
-                                .first()
-                                .and_then(|d| d.delta.tool_calls.as_deref());
-                            let usage = chunk.usage.as_ref();
+                match response_stream.next().await {
+                    Some(Ok(chunk)) => {
+                        let delta_message = chunk
+                            .choices
+                            .first()
+                            .and_then(|d| d.delta.content.as_deref());
+                        let delta_tool_calls = chunk
+                            .choices
+                            .first()
+                            .and_then(|d| d.delta.tool_calls.as_deref());
+                        let usage = chunk.usage.as_ref();
 
-                            state.append_message_delta(delta_message);
-                            if let Some(delta_tool_calls) = delta_tool_calls {
-                                for tc in delta_tool_calls {
-                                    state.append_tool_call_delta(
-                                        tc.index as usize,
-                                        tc.id.as_deref(),
-                                        tc.function.as_ref().and_then(|f| f.name.as_deref()),
-                                        tc.function.as_ref().and_then(|f| f.arguments.as_deref()),
-                                    );
-                                }
-                            }
-                            if let Some(usage) = usage {
-                                let usage = Usage::from(usage);
-                                state.append_usage_delta(
-                                    usage.prompt_tokens,
-                                    usage.completion_tokens,
-                                    usage.total_tokens,
+                        state.append_message_delta(delta_message);
+                        if let Some(delta_tool_calls) = delta_tool_calls {
+                            for tc in delta_tool_calls {
+                                state.append_tool_call_delta(
+                                    tc.index as usize,
+                                    tc.id.as_deref(),
+                                    tc.function.as_ref().and_then(|f| f.name.as_deref()),
+                                    tc.function.as_ref().and_then(|f| f.arguments.as_deref()),
                                 );
-                                if let (Some(details), Some(state_usage)) =
-                                    (usage.details, state.usage.as_mut())
-                                {
-                                    state_usage.details = Some(details);
-                                }
                             }
-
-                            let snapshot = if stream_full {
-                                state.clone()
-                            } else {
-                                ChatCompletionResponse {
-                                    id: state.id,
-                                    message: None,
-                                    tool_calls: None,
-                                    usage: None,
-                                    reasoning: None,
-                                    delta: state.delta.clone(),
-                                }
-                            };
-
-                            Some((
-                                Ok(snapshot),
-                                (response_stream, state, tracking_request, false),
-                            ))
                         }
-                        Some(Err(err)) => Some((
-                            Err(openai_error_to_language_model_error(err)),
-                            (response_stream, state, tracking_request, true),
-                        )),
-                        None => {
-                            state.append_message_delta(None);
-                            // Final emission; track completion with the full state.
-                            self_for_stream.track_completion(
-                                &model_name_for_track,
-                                state.usage.as_ref(),
-                                Some(&tracking_request),
-                                Some(&state),
+                        if let Some(usage) = usage {
+                            let usage = Usage::from(usage);
+                            state.append_usage_delta(
+                                usage.prompt_tokens,
+                                usage.completion_tokens,
+                                usage.total_tokens,
                             );
-                            let final_snapshot = state.clone();
-                            Some((
-                                Ok(final_snapshot),
-                                (response_stream, state, tracking_request, true),
-                            ))
+                            if let (Some(details), Some(state_usage)) =
+                                (usage.details, state.usage.as_mut())
+                            {
+                                state_usage.details = Some(details);
+                            }
                         }
+
+                        let snapshot = if client.stream_full {
+                            state.clone()
+                        } else {
+                            ChatCompletionResponse {
+                                id: state.id,
+                                message: None,
+                                tool_calls: None,
+                                usage: None,
+                                reasoning: None,
+                                delta: state.delta.clone(),
+                            }
+                        };
+
+                        Some((
+                            Ok(snapshot),
+                            Some((response_stream, state, tracking_request, client)),
+                        ))
+                    }
+                    Some(Err(err)) => Some((Err(openai_error_to_language_model_error(err)), None)),
+                    None => {
+                        state.append_message_delta(None);
+                        // Final emission; track completion with the full state.
+                        client.track_completion(
+                            &tracking_request.model,
+                            state.usage.as_ref(),
+                            Some(&tracking_request),
+                            Some(&state),
+                        );
+                        Some((Ok(state), None))
                     }
                 }
             },
@@ -678,7 +655,10 @@ fn part_to_openai_user_content_part(
                 detail: None,
             };
             ChatCompletionRequestUserMessageContentPart::from(
-                ChatCompletionRequestMessageContentPartImage { image_url },
+                ChatCompletionRequestMessageContentPartImage {
+                    image_url,
+                    prompt_cache_breakpoint: None,
+                },
             )
         }
         ChatMessageContentPart::Audio { source, format } => {
@@ -698,7 +678,10 @@ fn part_to_openai_user_content_part(
             };
 
             ChatCompletionRequestUserMessageContentPart::from(
-                ChatCompletionRequestMessageContentPartAudio { input_audio },
+                ChatCompletionRequestMessageContentPartAudio {
+                    input_audio,
+                    prompt_cache_breakpoint: None,
+                },
             )
         }
         ChatMessageContentPart::Document { .. } => {
@@ -938,6 +921,8 @@ mod tests {
             "total_tokens": 29,
             "prompt_tokens_details": {
               "cached_tokens": 0,
+              "cache_write_tokens": 3,
+              "cached_write_tokens": 3,
               "audio_tokens": 0
             },
             "completion_tokens_details": {
@@ -1003,6 +988,10 @@ mod tests {
         let normalized_details = normalized.details.expect("normalized details");
         assert_eq!(normalized_details.input.cached_tokens, Some(0));
         assert_eq!(normalized_details.output.reasoning_tokens, Some(0));
+        assert_eq!(
+            serde_json::to_value(&usage).unwrap()["details"]["prompt_tokens_details"]["cache_write_tokens"],
+            3
+        );
     }
 
     #[test_log::test(tokio::test)]
@@ -1652,11 +1641,12 @@ data: [DONE]\n\n";
     #[test_log::test(tokio::test)]
     async fn test_complete_stream_keeps_usage_details() {
         let mock_server = MockServer::start().await;
+        let (send_usage, mut tracked_usage) = tokio::sync::mpsc::channel(1);
 
         let sse_body = "\
 data: {\"id\":\"chatcmpl-123\",\"created\":1,\"object\":\"chat.completion.chunk\",\"model\":\"gpt-4o-mini\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hi\"},\"finish_reason\":null}]}\n\
 \n\
-data: {\"id\":\"chatcmpl-123\",\"created\":1,\"object\":\"chat.completion.chunk\",\"model\":\"gpt-4o-mini\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"total_tokens\":15,\"prompt_tokens_details\":{\"cached_tokens\":4},\"completion_tokens_details\":{\"reasoning_tokens\":2}}}\n\
+data: {\"id\":\"chatcmpl-123\",\"created\":1,\"object\":\"chat.completion.chunk\",\"model\":\"gpt-4o-mini\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"total_tokens\":15,\"prompt_tokens_details\":{\"cached_tokens\":4,\"cache_write_tokens\":2},\"completion_tokens_details\":{\"reasoning_tokens\":2}}}\n\
 \n\
 data: [DONE]\n\n";
 
@@ -1672,6 +1662,10 @@ data: [DONE]\n\n";
         let openai = OpenAI::builder()
             .client(async_openai)
             .default_prompt_model("gpt-4o-mini")
+            .on_usage(move |usage| {
+                send_usage.try_send(usage.cache_write_input_tokens())?;
+                Ok(())
+            })
             .build()
             .unwrap();
 
@@ -1693,6 +1687,7 @@ data: [DONE]\n\n";
                 .and_then(|d| d.cached_tokens),
             Some(4)
         );
+        assert_eq!(usage.cache_write_input_tokens(), Some(2));
         assert_eq!(
             details
                 .completion_tokens_details
@@ -1700,6 +1695,11 @@ data: [DONE]\n\n";
                 .and_then(|d| d.reasoning_tokens),
             Some(2)
         );
+        let reported_writes =
+            tokio::time::timeout(std::time::Duration::from_secs(2), tracked_usage.recv())
+                .await
+                .unwrap();
+        assert_eq!(reported_writes, Some(Some(2)));
     }
 
     #[test_log::test(tokio::test)]
@@ -1985,6 +1985,61 @@ data: [DONE]\n\n";
             matches!(first, Err(LanguageModelError::PermanentError(msg)) if msg.to_string().contains("Model not set"))
         );
         assert!(stream.next().await.is_none(), "stream ends after error");
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn prompt_helpers_report_cache_writes() {
+        use swiftide_core::{DynStructuredPrompt as _, SimplePrompt as _};
+
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": "chatcmpl-cache",
+                "created": 1,
+                "object": "chat.completion",
+                "model": "gpt-4o",
+                "choices": [{"index": 0, "message": {"role": "assistant", "content": "{}"}, "finish_reason": "stop"}],
+                "usage": {
+                    "prompt_tokens": 10,
+                    "completion_tokens": 2,
+                    "total_tokens": 12,
+                    "prompt_tokens_details": {"cache_write_tokens": 8}
+                }
+            })))
+            .mount(&server)
+            .await;
+
+        let (send, mut received) = tokio::sync::mpsc::unbounded_channel();
+        let openai = OpenAI::builder()
+            .api_base(server.uri())
+            .default_prompt_model("gpt-4o")
+            .on_usage(move |usage| {
+                send.send(usage.cache_write_input_tokens())
+                    .expect("usage receiver is open");
+                Ok(())
+            })
+            .build()
+            .unwrap();
+
+        openai
+            .prompt("Return an empty object".into())
+            .await
+            .unwrap();
+        openai
+            .structured_prompt_dyn(
+                "Return an empty object".into(),
+                schemars::schema_for!(serde_json::Value),
+            )
+            .await
+            .unwrap();
+
+        for _ in 0..2 {
+            let writes = tokio::time::timeout(std::time::Duration::from_secs(2), received.recv())
+                .await
+                .unwrap();
+            assert_eq!(writes, Some(Some(8)));
+        }
     }
 
     #[test_log::test(tokio::test)]

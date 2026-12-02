@@ -67,7 +67,7 @@ where
 
         args.tools(tools);
         if client.options().parallel_tool_calls.unwrap_or(true) {
-            args.tool_choice(ToolChoiceParam::Mode(ToolChoiceOptions::Auto));
+            args.tool_choice(ToolChoiceParam::Option(ToolChoiceOptions::Auto));
         }
     }
 
@@ -161,6 +161,9 @@ fn tool_spec_to_responses_tool(spec: &ToolSpec) -> Result<Tool> {
         strict: Some(true),
         description: Some(spec.description.clone()),
         defer_loading: None,
+        r#async: None,
+        allowed_callers: None,
+        output_schema: None,
     };
 
     Ok(Tool::Function(function))
@@ -201,6 +204,8 @@ fn chat_messages_to_input_items(
                             name: tool_call.name().to_owned(),
                             id: None,
                             status: Some(OutputStatus::InProgress),
+                            r#async: None,
+                            caller: None,
                         };
 
                         items.push(InputItem::Item(
@@ -225,10 +230,13 @@ fn chat_messages_to_input_items(
                 };
 
                 let function_output = FunctionCallOutputItemParam {
-                    call_id: normalize_responses_function_call_id(tool_call.id()),
+                    call_id: Some(normalize_responses_function_call_id(tool_call.id())),
                     output,
                     id: None,
                     status: Some(OutputStatus::Completed),
+                    name: None,
+                    namespace: None,
+                    caller: None,
                 };
 
                 items.push(InputItem::Item(
@@ -334,11 +342,13 @@ fn part_to_input_content(part: &ChatMessageContentPart) -> LmResult<InputContent
                     detail: ImageDetail::default(),
                     file_id: None,
                     image_url: Some(url.clone()),
+                    prompt_cache_breakpoint: None,
                 },
                 ChatMessageContentSource::FileId { file_id } => InputImageContent {
                     detail: ImageDetail::default(),
                     file_id: Some(file_id.clone()),
                     image_url: None,
+                    prompt_cache_breakpoint: None,
                 },
                 ChatMessageContentSource::Bytes { data, media_type } => {
                     let media_type = media_type.as_deref().unwrap_or("application/octet-stream");
@@ -347,6 +357,7 @@ fn part_to_input_content(part: &ChatMessageContentPart) -> LmResult<InputContent
                         detail: ImageDetail::default(),
                         file_id: None,
                         image_url: Some(format!("data:{media_type};base64,{encoded}")),
+                        prompt_cache_breakpoint: None,
                     }
                 }
                 ChatMessageContentSource::S3 { .. } => {
@@ -534,7 +545,7 @@ impl ResponsesStreamState {
                 self.finished = true;
                 let message = failed.response.error.as_ref().map_or_else(
                     || "Responses API stream failed".to_string(),
-                    |err| format!("{}: {}", err.code, err.message),
+                    format_response_error,
                 );
                 return Err(LanguageModelError::permanent(message));
             }
@@ -655,6 +666,13 @@ impl Stream for ResponsesStreamAdapter {
     }
 }
 
+fn format_response_error(error: &async_openai::types::responses::ResponseError) -> String {
+    match serde_json::to_value(&error.code) {
+        Ok(serde_json::Value::String(code)) => format!("{code}: {}", error.message),
+        _ => error.message.clone(),
+    }
+}
+
 pub(super) fn response_to_chat_completion(response: Response) -> LmResult<ChatCompletionResponse> {
     let Response {
         status,
@@ -667,7 +685,7 @@ pub(super) fn response_to_chat_completion(response: Response) -> LmResult<ChatCo
     if matches!(status, Status::Failed) {
         let error = error.as_ref().map_or_else(
             || "OpenAI Responses API returned failure".to_string(),
-            |err| format!("{}: {}", err.code, err.message),
+            format_response_error,
         );
         return Err(LanguageModelError::permanent(error));
     }
@@ -940,7 +958,7 @@ mod tests {
     fn sample_usage() -> ResponsesUsage {
         ResponsesUsage {
             input_tokens: 5,
-            input_tokens_details: InputTokenDetails { cached_tokens: 0 },
+            input_tokens_details: InputTokenDetails::default(),
             output_tokens: 3,
             output_tokens_details: OutputTokenDetails {
                 reasoning_tokens: 0,
@@ -1121,7 +1139,7 @@ mod tests {
         assert_eq!(tool_names, vec!["a_tool", "z_tool"]);
         assert_eq!(
             create.tool_choice,
-            Some(ToolChoiceParam::Mode(ToolChoiceOptions::Auto))
+            Some(ToolChoiceParam::Option(ToolChoiceOptions::Auto))
         );
     }
 
@@ -1408,6 +1426,8 @@ mod tests {
             name: "lookup".to_string(),
             id: Some("call_456".to_string()),
             status: Some(OutputStatus::Completed),
+            r#async: None,
+            caller: None,
         };
 
         let tool_call = tool_call_from_function_call(function_call).expect("tool call");
@@ -1427,6 +1447,8 @@ mod tests {
                 name: "noop".to_string(),
                 id: None,
                 status: Some(OutputStatus::Completed),
+                r#async: None,
+                caller: None,
             }),
             OutputItem::Message(output_message("msg_2", &["Third"])),
         ];
@@ -1548,7 +1570,7 @@ mod tests {
                 panic!("expected function call output item");
             };
 
-            assert_eq!(function_output.call_id, "fc_test");
+            assert_eq!(function_output.call_id.as_deref(), Some("fc_test"));
             assert_eq!(
                 function_output.output,
                 FunctionCallOutput::Text(expected.to_string())

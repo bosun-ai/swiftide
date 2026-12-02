@@ -71,6 +71,15 @@ impl Usage {
         UsageBuilder::default()
     }
 
+    /// Prompt tokens written to the provider cache, when they are reported.
+    pub fn cache_write_input_tokens(&self) -> Option<u32> {
+        self.details
+            .as_ref()?
+            .prompt_tokens_details
+            .as_ref()?
+            .cache_write_tokens
+    }
+
     /// Returns a normalized view of usage details when available.
     ///
     /// This keeps the public `Usage` fields intact and derives a consistent input/output breakdown
@@ -223,15 +232,20 @@ pub struct PromptTokensDetails {
     /// Audio input tokens present in the prompt.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub audio_tokens: Option<u32>,
-    /// Cached tokens present in the prompt.
+    /// Prompt tokens read from the cache.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cached_tokens: Option<u32>,
+    /// Prompt tokens written to the cache.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_write_tokens: Option<u32>,
 }
 
 impl PromptTokensDetails {
     /// Returns true when no prompt token detail values are set.
     pub fn is_empty(&self) -> bool {
-        self.audio_tokens.is_none() && self.cached_tokens.is_none()
+        self.audio_tokens.is_none()
+            && self.cached_tokens.is_none()
+            && self.cache_write_tokens.is_none()
     }
 }
 
@@ -294,6 +308,9 @@ mod openai_usage {
                 let details = PromptTokensDetails {
                     audio_tokens: details.audio_tokens,
                     cached_tokens: details.cached_tokens,
+                    cache_write_tokens: details
+                        .cache_write_tokens
+                        .and_then(|tokens| u32::try_from(tokens).ok()),
                 };
                 if details.is_empty() {
                     None

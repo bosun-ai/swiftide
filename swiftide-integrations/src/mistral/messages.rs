@@ -112,7 +112,10 @@ fn part_to_openai_user_content_part(
                 detail: None,
             };
             ChatCompletionRequestUserMessageContentPart::from(
-                ChatCompletionRequestMessageContentPartImage { image_url },
+                ChatCompletionRequestMessageContentPartImage {
+                    image_url,
+                    prompt_cache_breakpoint: None,
+                },
             )
         }
         ChatMessageContentPart::Audio { source, format } => {
@@ -132,7 +135,10 @@ fn part_to_openai_user_content_part(
             };
 
             ChatCompletionRequestUserMessageContentPart::from(
-                ChatCompletionRequestMessageContentPartAudio { input_audio },
+                ChatCompletionRequestMessageContentPartAudio {
+                    input_audio,
+                    prompt_cache_breakpoint: None,
+                },
             )
         }
         ChatMessageContentPart::Document { .. } => {

@@ -13,7 +13,7 @@ use tracing_futures::Instrument;
 
 use super::{
     Mistral, Response, Result, decode, output_to_completion, response_error, response_usage,
-    validate_output_item,
+    sdk_response_error, validate_output_item,
 };
 
 #[derive(Default)]
@@ -132,7 +132,7 @@ impl State {
                 // timestamp fields require integers. No provider data is rewritten.
                 let response: Response = decode(&raw["response"])?;
                 if let Some(error) = response.error {
-                    return Err(response_error(Some(&error.code), &error.message));
+                    return Err(sdk_response_error(&error));
                 }
                 return Ok(false);
             }
