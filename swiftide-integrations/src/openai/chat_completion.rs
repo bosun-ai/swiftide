@@ -5,8 +5,8 @@ use async_openai::types::chat::{
     ChatCompletionRequestMessageContentPartImage, ChatCompletionRequestMessageContentPartText,
     ChatCompletionRequestSystemMessageArgs, ChatCompletionRequestToolMessageArgs,
     ChatCompletionRequestUserMessageArgs, ChatCompletionRequestUserMessageContent,
-    ChatCompletionRequestUserMessageContentPart, ChatCompletionResponseStream,
-    ChatCompletionStreamOptions, ChatCompletionToolChoiceOption, ChatCompletionTools,
+    ChatCompletionRequestUserMessageContentPart, ChatCompletionStreamOptions,
+    ChatCompletionToolChoiceOption, ChatCompletionTools, CompletionUsage,
     CreateChatCompletionResponse, CreateChatCompletionStreamResponse, FunctionCall, FunctionObject,
     ImageUrl, InputAudio, InputAudioFormat, ToolChoiceOptions,
 };
@@ -15,12 +15,12 @@ use base64::Engine as _;
 use futures_util::StreamExt as _;
 use futures_util::stream;
 use itertools::Itertools;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use swiftide_core::ChatCompletionStream;
 use swiftide_core::chat_completion::Usage;
 use swiftide_core::chat_completion::{
     ChatCompletion, ChatCompletionRequest, ChatCompletionResponse, ChatMessage,
-    ChatMessageContentPart, ChatMessageContentSource, ToolCall, ToolSpec,
+    ChatMessageContentPart, ChatMessageContentSource, PromptTokensDetails, ToolCall, ToolSpec,
     errors::LanguageModelError,
 };
 #[cfg(feature = "metrics")]
@@ -32,6 +32,46 @@ use super::responses_api::{
 use super::tool_schema::OpenAiToolSchema;
 use super::{GenericOpenAI, openai_error_to_language_model_error, request_body_with_extra_body};
 use tracing_futures::Instrument;
+
+// The SDK's Chat Completions types do not deserialize cache-write counts.
+#[derive(Debug, Deserialize)]
+struct ChatCompletionEnvelope<T> {
+    #[serde(flatten)]
+    response: T,
+    usage: Option<ChatCompletionUsage>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ChatCompletionUsage {
+    #[serde(flatten)]
+    sdk_usage: CompletionUsage,
+    prompt_tokens_details: Option<ChatPromptUsage>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ChatPromptUsage {
+    #[serde(flatten)]
+    details: PromptTokensDetails,
+    cached_write_tokens: Option<u32>,
+}
+
+impl From<ChatCompletionUsage> for Usage {
+    fn from(reported: ChatCompletionUsage) -> Self {
+        let mut usage = Self::from(&reported.sdk_usage);
+        if let Some(prompt) = reported.prompt_tokens_details {
+            let mut details = prompt.details;
+            // Some gateways emit both spellings in the same response.
+            details.cache_write_tokens = details.cache_write_tokens.or(prompt.cached_write_tokens);
+            if !details.is_empty() {
+                usage
+                    .details
+                    .get_or_insert_with(Default::default)
+                    .prompt_tokens_details = Some(details);
+            }
+        }
+        usage
+    }
+}
 
 #[async_trait]
 impl<
@@ -104,15 +144,16 @@ impl<
 
         let tracking_request = openai_request.clone();
         let body = request_body_with_extra_body(&openai_request, &self.default_options.extra_body)?;
-        let response: CreateChatCompletionResponse = self
+        let envelope: ChatCompletionEnvelope<CreateChatCompletionResponse> = self
             .client
             .chat()
             .create_byot(body)
             .await
             .map_err(openai_error_to_language_model_error)?;
 
-        tracing::trace!(?response, "[ChatCompletion] Full response from OpenAI");
+        tracing::trace!(?envelope, "[ChatCompletion] Full response from OpenAI");
         // Make sure the debug log is a concise one line
+        let ChatCompletionEnvelope { response, usage } = envelope;
 
         let mut builder = ChatCompletionResponse::builder()
             .maybe_message(
@@ -145,7 +186,7 @@ impl<
             )
             .to_owned();
 
-        if let Some(usage) = &response.usage {
+        if let Some(usage) = usage {
             builder.usage(Usage::from(usage));
         }
 
@@ -240,10 +281,12 @@ impl<
         tracing::trace!(model = %model_name, request = ?request, "Sending request to OpenAI");
 
         let body = request_body_with_extra_body(&openai_request, &self.default_options.extra_body)?;
-        let response_stream: ChatCompletionResponseStream = self
+        let response_stream = self
             .client
             .chat()
-            .create_stream_byot::<_, CreateChatCompletionStreamResponse>(body)
+            .create_stream_byot::<_, ChatCompletionEnvelope<CreateChatCompletionStreamResponse>>(
+                body,
+            )
             .await
             .map_err(openai_error_to_language_model_error)?;
 
@@ -275,7 +318,10 @@ impl<
                     }
 
                     match response_stream.next().await {
-                        Some(Ok(chunk)) => {
+                        Some(Ok(ChatCompletionEnvelope {
+                            response: chunk,
+                            usage,
+                        })) => {
                             let delta_message = chunk
                                 .choices
                                 .first()
@@ -284,8 +330,6 @@ impl<
                                 .choices
                                 .first()
                                 .and_then(|d| d.delta.tool_calls.as_deref());
-                            let usage = chunk.usage.as_ref();
-
                             state.append_message_delta(delta_message);
                             if let Some(delta_tool_calls) = delta_tool_calls {
                                 for tc in delta_tool_calls {
@@ -938,6 +982,8 @@ mod tests {
             "total_tokens": 29,
             "prompt_tokens_details": {
               "cached_tokens": 0,
+              "cache_write_tokens": 3,
+              "cached_write_tokens": 3,
               "audio_tokens": 0
             },
             "completion_tokens_details": {
@@ -1003,6 +1049,10 @@ mod tests {
         let normalized_details = normalized.details.expect("normalized details");
         assert_eq!(normalized_details.input.cached_tokens, Some(0));
         assert_eq!(normalized_details.output.reasoning_tokens, Some(0));
+        assert_eq!(
+            serde_json::to_value(&usage).unwrap()["details"]["prompt_tokens_details"]["cache_write_tokens"],
+            3
+        );
     }
 
     #[test_log::test(tokio::test)]
@@ -1656,7 +1706,7 @@ data: [DONE]\n\n";
         let sse_body = "\
 data: {\"id\":\"chatcmpl-123\",\"created\":1,\"object\":\"chat.completion.chunk\",\"model\":\"gpt-4o-mini\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hi\"},\"finish_reason\":null}]}\n\
 \n\
-data: {\"id\":\"chatcmpl-123\",\"created\":1,\"object\":\"chat.completion.chunk\",\"model\":\"gpt-4o-mini\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"total_tokens\":15,\"prompt_tokens_details\":{\"cached_tokens\":4},\"completion_tokens_details\":{\"reasoning_tokens\":2}}}\n\
+data: {\"id\":\"chatcmpl-123\",\"created\":1,\"object\":\"chat.completion.chunk\",\"model\":\"gpt-4o-mini\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"total_tokens\":15,\"prompt_tokens_details\":{\"cached_tokens\":4,\"cached_write_tokens\":2},\"completion_tokens_details\":{\"reasoning_tokens\":2}}}\n\
 \n\
 data: [DONE]\n\n";
 
@@ -1692,6 +1742,10 @@ data: [DONE]\n\n";
                 .as_ref()
                 .and_then(|d| d.cached_tokens),
             Some(4)
+        );
+        assert_eq!(
+            serde_json::to_value(details).unwrap()["prompt_tokens_details"]["cache_write_tokens"],
+            2
         );
         assert_eq!(
             details
