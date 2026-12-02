@@ -35,27 +35,12 @@ use tracing_futures::Instrument;
 
 #[derive(Clone, Copy)]
 pub(super) enum StreamOutput {
+    /// Preserve the explicit streaming API's accumulated snapshots.
     Full,
+    /// Copy only delta fields, leaving the accumulated response in the adapter.
     Delta,
-    /// Collect internally without cloning intermediate snapshots.
+    /// Accumulate without emitting or cloning intermediate snapshots; move the final result.
     Final,
-}
-
-impl StreamOutput {
-    pub(super) fn snapshot(self, state: &ChatCompletionResponse) -> Option<ChatCompletionResponse> {
-        match self {
-            Self::Full => Some(state.clone()),
-            Self::Delta => Some(ChatCompletionResponse {
-                id: state.id,
-                message: None,
-                tool_calls: None,
-                usage: None,
-                reasoning: None,
-                delta: state.delta.clone(),
-            }),
-            Self::Final => None,
-        }
-    }
 }
 
 /// Both adapters emit a complete snapshot last, even with delta-only streaming enabled.
@@ -380,18 +365,28 @@ impl<
                                     }
                                 }
 
-                                if let Some(snapshot) = output.snapshot(&state) {
-                                    return Some((
-                                        Ok(snapshot),
-                                        (
-                                            response_stream,
-                                            state,
-                                            tracking_request,
-                                            false,
-                                            generation_finished,
-                                        ),
-                                    ));
-                                }
+                                let response = match output {
+                                    StreamOutput::Final => continue,
+                                    StreamOutput::Full => state.clone(),
+                                    StreamOutput::Delta => ChatCompletionResponse {
+                                        id: state.id,
+                                        message: None,
+                                        tool_calls: None,
+                                        usage: None,
+                                        reasoning: None,
+                                        delta: state.delta.clone(),
+                                    },
+                                };
+                                return Some((
+                                    Ok(response),
+                                    (
+                                        response_stream,
+                                        state,
+                                        tracking_request,
+                                        false,
+                                        generation_finished,
+                                    ),
+                                ));
                             }
                             Some(Err(err)) => {
                                 return Some((

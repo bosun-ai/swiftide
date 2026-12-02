@@ -557,7 +557,18 @@ impl ResponsesStreamState {
             response.delta = None;
             response
         } else {
-            output.snapshot(&self.response)?
+            match output {
+                StreamOutput::Final => return None,
+                StreamOutput::Full => self.response.clone(),
+                StreamOutput::Delta => ChatCompletionResponse {
+                    id: self.response.id,
+                    message: None,
+                    tool_calls: None,
+                    usage: None,
+                    reasoning: None,
+                    delta: self.response.delta.clone(),
+                },
+            }
         };
 
         Some(ResponsesStreamItem { response, finished })
