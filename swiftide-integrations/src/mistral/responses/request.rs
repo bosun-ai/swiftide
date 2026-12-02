@@ -65,11 +65,14 @@ impl Mistral {
                         ),
                         strict: None,
                         defer_loading: None,
+                        allowed_callers: None,
+                        r#async: None,
+                        output_schema: None,
                     }))
                 })
                 .collect::<Result<Vec<_>>>()?;
             args.tools(tools)
-                .tool_choice(r::ToolChoiceParam::Mode(r::ToolChoiceOptions::Auto));
+                .tool_choice(r::ToolChoiceParam::Option(r::ToolChoiceOptions::Auto));
         }
         let mut body = serde_json::to_value(args.build().map_err(LanguageModelError::permanent)?)
             .map_err(LanguageModelError::permanent)?;
@@ -161,6 +164,8 @@ fn input_items(messages: &[ChatMessage]) -> Result<Vec<r::InputItem>> {
                             namespace: None,
                             id: None,
                             status: Some(r::OutputStatus::Completed),
+                            caller: None,
+                            r#async: None,
                         },
                     )));
                 }
@@ -181,10 +186,13 @@ fn input_items(messages: &[ChatMessage]) -> Result<Vec<r::InputItem>> {
                 };
                 items.push(r::InputItem::Item(r::Item::FunctionCallOutput(
                     r::FunctionCallOutputItemParam {
-                        call_id: call.id().to_owned(),
+                        call_id: Some(call.id().to_owned()),
                         output: r::FunctionCallOutput::Text(output),
                         id: None,
                         status: Some(r::OutputStatus::Completed),
+                        caller: None,
+                        name: None,
+                        namespace: None,
                     },
                 )));
             }
@@ -201,6 +209,7 @@ fn input_part(part: &ChatMessageContentPart) -> Result<r::InputContent> {
                 detail: r::ImageDetail::Auto,
                 file_id: None,
                 image_url: None,
+                prompt_cache_breakpoint: None,
             };
             match source {
                 ChatMessageContentSource::Url { url } => image.image_url = Some(url.clone()),
