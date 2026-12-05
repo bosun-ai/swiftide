@@ -19,7 +19,7 @@ use aws_smithy_types::Document;
 use derive_builder::Builder;
 use serde::Serialize;
 use swiftide_core::chat_completion::{
-    InputTokenDetails, Usage, UsageDetails, errors::LanguageModelError,
+    InputTokenDetails, PromptTokensDetails, Usage, UsageDetails, errors::LanguageModelError,
 };
 use tokio::runtime::Handle;
 
@@ -680,14 +680,16 @@ fn push_unique_string(values: &mut Vec<String>, value: String) {
 }
 
 fn usage_from_bedrock(usage: &TokenUsage) -> Usage {
-    let cached_tokens = usage
-        .cache_read_input_tokens()
-        .and_then(i32_to_u32)
-        .or_else(|| usage.cache_write_input_tokens().and_then(i32_to_u32));
+    let cached_tokens = usage.cache_read_input_tokens().and_then(i32_to_u32);
+    let cache_write_tokens = usage.cache_write_input_tokens().and_then(i32_to_u32);
 
-    let details = cached_tokens.map(|cached_tokens| UsageDetails {
-        input_tokens_details: Some(InputTokenDetails {
+    let details = (cached_tokens.is_some() || cache_write_tokens.is_some()).then(|| UsageDetails {
+        input_tokens_details: cached_tokens.map(|cached_tokens| InputTokenDetails {
             cached_tokens: Some(cached_tokens),
+        }),
+        prompt_tokens_details: cache_write_tokens.map(|cache_write_tokens| PromptTokensDetails {
+            cache_write_tokens: Some(cache_write_tokens),
+            ..Default::default()
         }),
         ..Default::default()
     });
@@ -1073,8 +1075,8 @@ mod tests {
     }
 
     #[test]
-    fn test_usage_from_bedrock_prefers_cache_read_and_falls_back_to_cache_write() {
-        let read_usage = TokenUsage::builder()
+    fn test_usage_from_bedrock_reports_cache_reads_and_writes_separately() {
+        let usage = TokenUsage::builder()
             .input_tokens(10)
             .output_tokens(5)
             .total_tokens(15)
@@ -1082,15 +1084,16 @@ mod tests {
             .cache_write_input_tokens(9)
             .build()
             .unwrap();
-        let mapped_read = usage_from_bedrock(&read_usage);
+        let mapped = usage_from_bedrock(&usage);
         assert_eq!(
-            mapped_read
+            mapped
                 .details
                 .as_ref()
                 .and_then(|details| details.input_tokens_details.as_ref())
                 .and_then(|details| details.cached_tokens),
             Some(3)
         );
+        assert_eq!(mapped.cache_write_input_tokens(), Some(9));
 
         let write_usage = TokenUsage::builder()
             .input_tokens(10)
@@ -1106,8 +1109,9 @@ mod tests {
                 .as_ref()
                 .and_then(|details| details.input_tokens_details.as_ref())
                 .and_then(|details| details.cached_tokens),
-            Some(7)
+            None
         );
+        assert_eq!(mapped_write.cache_write_input_tokens(), Some(7));
     }
 
     #[test]
