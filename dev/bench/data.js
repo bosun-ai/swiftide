@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796213000750,
+  "lastUpdate": 1796736868456,
   "repoUrl": "https://github.com/bosun-ai/swiftide",
   "entries": {
     "Rust Benchmark": [
@@ -39179,6 +39179,114 @@ window.BENCHMARK_DATA = {
             "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
             "value": 2142219,
             "range": "± 7435",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "82875882+pcbeingused33@users.noreply.github.com",
+            "name": "Alex Castillo González",
+            "username": "pcbeingused33"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "26050bd8e17ab996410efdce26181f82f1c69234",
+          "message": "fix(openai): forward extra_body in SimplePrompt and StructuredPrompt (#1268)\n\n### Problem\n\n`GenericOpenAI` supports custom request fields via `Options::extra_body`\n(used for Ollama and other OpenAI-compatible providers, e.g. `think` or\nprovider-specific top-level fields). While `ChatCompletion` merges\n`extra_body` into the JSON payload using `request_body_with_extra_body`\nand sends it with `.create_byot(body)`, both `SimplePrompt` and\n`StructuredPrompt` called `.create(request)` directly on both the Chat\nCompletions API and the Responses API, silently dropping `extra_body`.\n\nAs a result, options such as `think: false` on an `Ollama` client are\nhonored by agents (`ChatCompletion`) but ignored by everything built on\n`SimplePrompt`/`StructuredPrompt`, e.g. the indexing transformers, with\nno error.\n\n### Fix\n\n- Update `SimplePrompt::prompt` and\n`GenericOpenAI::prompt_via_responses_api` in\n`swiftide-integrations/src/openai/simple_prompt.rs` to serialize the\nrequest with `request_body_with_extra_body(&request,\n&self.default_options.extra_body)?` and submit via `.create_byot(body)`.\n- Update `DynStructuredPrompt::structured_prompt_dyn` and\n`GenericOpenAI::structured_prompt_via_responses_api` in\n`swiftide-integrations/src/openai/structured_prompt.rs` to do the same.\n\n### Tests\n\n- Added unit tests with `wiremock` verifying `extra_body` fields are\nsent for:\n  - `SimplePrompt::prompt` (Chat Completions API and Responses API)\n- `StructuredPrompt::structured_prompt` (Chat Completions API and\nResponses API)\n- Ran `cargo test -p swiftide-integrations --features openai --lib\nopenai::` (100 passed) and `cargo fmt --check`.\n\n---\n*This PR was developed with AI assistance.*\n\n\n<!-- This is an auto-generated comment: release notes by coderabbit.ai\n-->\n\n<!-- coderabbit-ai-generated:v1 -->\n\n## Summary by CodeRabbit\n\n* **New Features**\n* Simple and structured prompts now pass configured additional request\nfields to both chat-completions and Responses API requests.\n* Structured prompts continue to return parseable structured output, and\nsimple prompts return generated text through both API paths.\n\n<!-- end of auto-generated comment: release notes by coderabbit.ai -->",
+          "timestamp": "2026-12-08T14:23:24+01:00",
+          "tree_id": "7907b563f77fd398f2adea1e752fde4a57836617",
+          "url": "https://github.com/bosun-ai/swiftide/commit/26050bd8e17ab996410efdce26181f82f1c69234"
+        },
+        "date": 1796736866009,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "load_1",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "load_10",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "run_local_pipeline",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redis",
+            "value": 657217,
+            "range": "± 31031",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redb",
+            "value": 185199,
+            "range": "± 3159",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/8",
+            "value": 1518,
+            "range": "± 1553",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/32",
+            "value": 5555,
+            "range": "± 5752",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/128",
+            "value": 21872,
+            "range": "± 24693",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/2",
+            "value": 4154115,
+            "range": "± 10856",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/2",
+            "value": 2084108,
+            "range": "± 3831",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/8",
+            "value": 16614973,
+            "range": "± 44875",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/8",
+            "value": 2089997,
+            "range": "± 4652",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/32",
+            "value": 66439183,
+            "range": "± 181637",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
+            "value": 2103705,
+            "range": "± 6353",
             "unit": "ns/iter"
           }
         ]
