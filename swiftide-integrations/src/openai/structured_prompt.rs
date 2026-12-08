@@ -6,7 +6,7 @@
 //! implement `DynStructuredPrompt`, you get `StructuredPrompt` for free.
 
 use async_openai::types::{
-    chat::ChatCompletionRequestUserMessageArgs,
+    chat::{ChatCompletionRequestUserMessageArgs, CreateChatCompletionResponse},
     responses::{ResponseFormat, ResponseFormatJsonSchema},
 };
 use async_trait::async_trait;
@@ -21,9 +21,7 @@ use swiftide_core::{
 use super::responses_api::{
     build_responses_request_from_prompt_with_schema, response_to_chat_completion,
 };
-use crate::openai::openai_error_to_language_model_error;
-
-use super::GenericOpenAI;
+use super::{GenericOpenAI, openai_error_to_language_model_error, request_body_with_extra_body};
 use anyhow::{Context as _, Result};
 
 /// The `StructuredPrompt` trait defines a method for sending a prompt to an AI model and receiving
@@ -116,10 +114,11 @@ impl<
         );
 
         // Send the request to the OpenAI API and await the response.
-        let response = self
+        let body = request_body_with_extra_body(&request, &self.default_options.extra_body)?;
+        let response: CreateChatCompletionResponse = self
             .client
             .chat()
-            .create(request.clone())
+            .create_byot(body)
             .await
             .map_err(openai_error_to_language_model_error)?;
 
@@ -171,12 +170,12 @@ impl<
 
         let create_request =
             build_responses_request_from_prompt_with_schema(self, prompt_text, schema_value)?;
-        let tracking_request = create_request.clone();
 
+        let body = request_body_with_extra_body(&create_request, &self.default_options.extra_body)?;
         let response = self
             .client
             .responses()
-            .create(create_request)
+            .create_byot(body)
             .await
             .map_err(openai_error_to_language_model_error)?;
 
@@ -185,7 +184,7 @@ impl<
         self.track_completion(
             model,
             completion.usage.as_ref(),
-            Some(&tracking_request),
+            Some(&create_request),
             Some(&completion),
         );
 
@@ -213,7 +212,7 @@ mod tests {
     use serde::{Deserialize, Serialize};
     use serde_json::json;
     use wiremock::{
-        Mock, MockServer, ResponseTemplate,
+        Mock, MockServer, Request, Respond, ResponseTemplate,
         matchers::{method, path},
     };
 
@@ -432,5 +431,130 @@ mod tests {
             .unwrap_err();
 
         assert!(matches!(err, LanguageModelError::PermanentError(_)));
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn test_structured_prompt_sends_extra_body() {
+        struct ValidateExtraBody;
+
+        impl Respond for ValidateExtraBody {
+            fn respond(&self, request: &Request) -> ResponseTemplate {
+                let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+
+                assert_eq!(body["think"], false);
+                assert_eq!(body["tensorzero::episode_id"], "episode-1");
+                assert_eq!(body["model"], "gpt-4.1-mini");
+
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "id": "chatcmpl-extra-body",
+                    "object": "chat.completion",
+                    "created": 123,
+                    "model": "gpt-4.1-mini",
+                    "choices": [{
+                        "index": 0,
+                        "message": {
+                            "role": "assistant",
+                            "content": "{\"answer\":\"ok\"}",
+                            "refusal": null,
+                            "annotations": []
+                        },
+                        "logprobs": null,
+                        "finish_reason": "stop"
+                    }],
+                    "usage": {
+                        "prompt_tokens": 1,
+                        "completion_tokens": 2,
+                        "total_tokens": 3
+                    }
+                }))
+            }
+        }
+
+        let mock_server = MockServer::start().await;
+
+        Mock::given(method("POST"))
+            .and(path("/chat/completions"))
+            .respond_with(ValidateExtraBody)
+            .mount(&mock_server)
+            .await;
+
+        let config = OpenAIConfig::new().with_api_base(mock_server.uri());
+        let client = Client::with_config(config);
+
+        let extra_body = serde_json::Map::from_iter([
+            ("think".to_string(), json!(false)),
+            ("tensorzero::episode_id".to_string(), json!("episode-1")),
+        ]);
+
+        let openai = OpenAI::builder()
+            .client(client)
+            .default_prompt_model("gpt-4.1-mini")
+            .default_options(openai::Options::builder().extra_body(extra_body))
+            .build()
+            .unwrap();
+
+        let result: SimpleOutput = openai.structured_prompt("Render".into()).await.unwrap();
+        assert_eq!(result.answer, "ok");
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn test_structured_prompt_via_responses_api_sends_extra_body() {
+        struct ValidateExtraBody;
+
+        impl Respond for ValidateExtraBody {
+            fn respond(&self, request: &Request) -> ResponseTemplate {
+                let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+
+                assert_eq!(body["think"], false);
+                assert_eq!(body["tensorzero::episode_id"], "episode-1");
+                assert_eq!(body["model"], "gpt-4.1-mini");
+
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "created_at": 0,
+                    "id": "resp-extra-body",
+                    "model": "gpt-4.1-mini",
+                    "object": "response",
+                    "status": "completed",
+                    "output": [
+                        {
+                            "type": "message",
+                            "id": "msg-1",
+                            "role": "assistant",
+                            "status": "completed",
+                            "content": [
+                                {"type": "output_text", "text": "{\"answer\":\"ok\"}", "annotations": []}
+                            ]
+                        }
+                    ]
+                }))
+            }
+        }
+
+        let mock_server = MockServer::start().await;
+
+        Mock::given(method("POST"))
+            .and(path("/responses"))
+            .respond_with(ValidateExtraBody)
+            .mount(&mock_server)
+            .await;
+
+        let config = OpenAIConfig::new().with_api_base(mock_server.uri());
+        let client = Client::with_config(config);
+
+        let extra_body = serde_json::Map::from_iter([
+            ("think".to_string(), json!(false)),
+            ("tensorzero::episode_id".to_string(), json!("episode-1")),
+        ]);
+
+        let openai = OpenAI::builder()
+            .client(client)
+            .default_prompt_model("gpt-4.1-mini")
+            .use_responses_api(true)
+            .default_options(openai::Options::builder().extra_body(extra_body))
+            .build()
+            .unwrap();
+
+        let result: SimpleOutput = openai.structured_prompt("Render".into()).await.unwrap();
+        assert_eq!(result.answer, "ok");
     }
 }
