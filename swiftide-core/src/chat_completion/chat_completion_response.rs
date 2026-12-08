@@ -395,6 +395,10 @@ pub struct ChatCompletionResponseDelta {
     pub tool_calls_chunk: Option<HashMap<usize, ToolCallAccum>>,
 }
 
+// Offset between the keys of calls that were streamed under the same index. Large enough to never
+// collide with a stream index, and small enough to fit a 32 bit `usize`.
+const REUSED_INDEX_STRIDE: usize = 1 << 16;
+
 // Accumulator for streamed tool calls
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct ToolCallAccum {
@@ -452,6 +456,9 @@ impl ChatCompletionResponse {
     /// otherwise it will remain in the delta and retried on the next call
     ///
     /// Reconstructed calls follow their stream index order.
+    ///
+    /// Some OpenAI-compatible servers reuse an index for every parallel call. A chunk with a name
+    /// and a new id starts another call, and later chunks for that index belong to it.
     pub fn append_tool_call_delta(
         &mut self,
         index: usize,
@@ -461,7 +468,26 @@ impl ChatCompletionResponse {
     ) -> &mut Self {
         if let Some(delta) = &mut self.delta {
             let map = delta.tool_calls_chunk.get_or_insert_with(HashMap::new);
-            map.entry(index)
+
+            // The latest call streamed under this index
+            let mut key = index;
+            while map.contains_key(&(key + REUSED_INDEX_STRIDE)) {
+                key += REUSED_INDEX_STRIDE;
+            }
+
+            let starts_new_call = name.is_some_and(|name| !name.is_empty())
+                && id.is_some_and(|id| {
+                    !id.is_empty()
+                        && map
+                            .get(&key)
+                            .and_then(|call| call.id.as_deref())
+                            .is_some_and(|current| !current.is_empty() && current != id)
+                });
+            if starts_new_call {
+                key += REUSED_INDEX_STRIDE;
+            }
+
+            map.entry(key)
                 .and_modify(|v| {
                     if v.id.is_none() {
                         v.id = id.map(Into::into);
@@ -534,7 +560,7 @@ impl ChatCompletionResponse {
         {
             let maybe_tool_calls = values
                 .iter()
-                .sorted_by_key(|(index, _)| **index)
+                .sorted_by_key(|(key, _)| (**key % REUSED_INDEX_STRIDE, **key))
                 .filter_map(|(_, maybe_tool_call)| {
                     ToolCallBuilder::default()
                         .maybe_id(maybe_tool_call.id.clone())
@@ -590,6 +616,35 @@ mod tests {
             .map(|index| format!("call_{index}"))
             .collect::<Vec<_>>();
         assert_eq!(ids, expected);
+    }
+
+    #[test]
+    fn test_streamed_tool_calls_reusing_an_index_are_kept_apart() {
+        let mut response = ChatCompletionResponse::default();
+        response
+            .append_tool_call_delta(0, Some("call_1"), Some("get_weather"), Some("{\"city\":"))
+            .append_tool_call_delta(0, None, None, Some("\"Paris\"}"))
+            .append_tool_call_delta(1, Some("call_3"), Some("get_news"), Some("{}"))
+            .append_tool_call_delta(0, Some("call_2"), Some("get_time"), Some("{\"zone\":"))
+            // Continuations may repeat the id or leave it out
+            .append_tool_call_delta(0, Some("call_2"), Some("get_time"), Some("\"CET"))
+            .append_tool_call_delta(0, None, None, Some("\"}"));
+
+        let calls = response
+            .tool_calls()
+            .unwrap()
+            .iter()
+            .map(|call| (call.id(), call.name(), call.args()))
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            calls,
+            [
+                ("call_1", "get_weather", Some("{\"city\":\"Paris\"}")),
+                ("call_2", "get_time", Some("{\"zone\":\"CET\"}")),
+                ("call_3", "get_news", Some("{}")),
+            ]
+        );
     }
 
     #[test]
