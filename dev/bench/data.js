@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796736868456,
+  "lastUpdate": 1796736927967,
   "repoUrl": "https://github.com/bosun-ai/swiftide",
   "entries": {
     "Rust Benchmark": [
@@ -39287,6 +39287,114 @@ window.BENCHMARK_DATA = {
             "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
             "value": 2103705,
             "range": "± 6353",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "82875882+pcbeingused33@users.noreply.github.com",
+            "name": "Alex Castillo González",
+            "username": "pcbeingused33"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "278174c82c086875ba8b184fc5ccae14ff8bbe6b",
+          "message": "fix(ollama): read OLLAMA_API_KEY and send Authorization header (#1269)\n\n### Root cause\n`OllamaConfig` in `swiftide-integrations/src/ollama/config.rs` never\nused an API key:\n1. `Default::default()` always initialized `api_key` to an empty string\ninstead of reading the `OLLAMA_API_KEY` environment variable\n(contradicting the `ollama` module doc comment).\n2. `async_openai::config::Config::headers()` always returned an empty\n`HeaderMap`, so an `api_key` set via the builder was silently dropped.\nRequests to Ollama Cloud or an authenticated proxy fail with 401.\n\n### Fix\n- Read `OLLAMA_API_KEY` in `OllamaConfig::default()`, falling back to an\nempty string when unset.\n- Send `Authorization: Bearer <api_key>` from `OllamaConfig::headers()`\nwhen `api_key` is non-empty, and omit it when empty so unauthenticated\nlocal Ollama instances keep working. This matches the other\nOpenAI-compatible configs (Groq, OpenRouter, Gemini, DashScope).\n\n### Tests\n- Added unit tests in `ollama::config::tests` covering `Authorization`\nheader inclusion when `api_key` is set and omission when it is empty.\n- `cargo test -p swiftide-integrations --features ollama\nollama::config::tests` passes.\n\nNo public API changes. Behavior change: `OllamaConfig::default()` now\npicks up `OLLAMA_API_KEY` when it is set, as the module docs already\ndescribe.\n\n*This pull request was prepared with AI assistance.*\n\n\n<!-- This is an auto-generated comment: release notes by coderabbit.ai\n-->\n\n<!-- coderabbit-ai-generated:v1 -->\n\n## Summary by CodeRabbit\n\n* **New Features**\n* Ollama connections can now include Bearer-token authentication using\nthe `OLLAMA_API_KEY` environment variable.\n* When the variable is unset or empty, requests continue without an\nauthorization header.\n\n<!-- end of auto-generated comment: release notes by coderabbit.ai -->",
+          "timestamp": "2026-12-08T14:24:49+01:00",
+          "tree_id": "d5e80b130a318f19cdb14b9dfb3121d280e4ba39",
+          "url": "https://github.com/bosun-ai/swiftide/commit/278174c82c086875ba8b184fc5ccae14ff8bbe6b"
+        },
+        "date": 1796736924788,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "load_1",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "load_10",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "run_local_pipeline",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redis",
+            "value": 654979,
+            "range": "± 13334",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redb",
+            "value": 184579,
+            "range": "± 2652",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/8",
+            "value": 1550,
+            "range": "± 1725",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/32",
+            "value": 5663,
+            "range": "± 5343",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/128",
+            "value": 22251,
+            "range": "± 22201",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/2",
+            "value": 4147527,
+            "range": "± 21746",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/2",
+            "value": 2077965,
+            "range": "± 7165",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/8",
+            "value": 16574956,
+            "range": "± 64557",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/8",
+            "value": 2086994,
+            "range": "± 12003",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/32",
+            "value": 66317427,
+            "range": "± 288838",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
+            "value": 2101286,
+            "range": "± 6448",
             "unit": "ns/iter"
           }
         ]
