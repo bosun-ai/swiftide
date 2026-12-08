@@ -6526,6 +6526,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4744e383959f0db86ede514b809b1c53251889093803c05267acc7d4e7030d70"
 
 [[package]]
+name = "llm-resilience"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ff191e7177066a098c790bb6002f78e6c16b2a4a0e2cdb5a5cdde70310d4c653"
+dependencies = [
+ "parking_lot 0.12.5",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "llm_models_spider"
 version = "0.1.95"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9107,9 +9118,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.154"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "foldhash 0.2.0",
  "indexmap 2.14.2",
@@ -10323,6 +10334,7 @@ dependencies = [
  "futures-util",
  "itertools 0.14.0",
  "lazy_static",
+ "llm-resilience",
  "metrics",
  "mockall",
  "pin-project",
