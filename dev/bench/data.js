@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796828464587,
+  "lastUpdate": 1796828767223,
   "repoUrl": "https://github.com/bosun-ai/swiftide",
   "entries": {
     "Rust Benchmark": [
@@ -39719,6 +39719,114 @@ window.BENCHMARK_DATA = {
             "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
             "value": 2096321,
             "range": "± 6481",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "168034895+1AbdullahButt@users.noreply.github.com",
+            "name": "Muhammad Abdullah Butt",
+            "username": "1AbdullahButt"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ae391f689eb1a529f63402eed38e5f8999b6be57",
+          "message": "fix(anthropic): send an empty object as the input of a tool call without arguments (#1270)\n\nWhen the Anthropic integration replays an assistant turn,\n`message_to_anthropic` turns each tool call's `args` into the `tool_use`\n`input` with `args.parse().ok().unwrap_or_default()`. If the tool call\nhas no arguments, that is `Value::Null`, so the request carries\n`\"input\": null`. The Messages API expects `input` to be an object, so\nthe next turn of the agent fails.\n\nThis happens with any tool that takes no parameters when streaming.\nAnthropic streams such a call as a `tool_use` block followed by an\n`input_json_delta` with an empty `partial_json`, so the accumulated tool\ncall has `args() == Some(\"\")`. A `ToolCall` built without `args`\n(`None`) has the same problem. The Bedrock integration already maps both\ncases to an empty object in `tool_call_args_to_document`.\n\nMinimal repro, using the same events the stream produces:\n\n```rust\nlet mut response = ChatCompletionResponse::default();\nappend_delta_from_chunk(&MessagesStreamEvent::ContentBlockStart { index: 0, content_block: MessageContent::ToolUse(ToolUse { id: \"tool_1\".into(), name: \"list_files\".into(), input: json!({}) }) }, &mut response);\nappend_delta_from_chunk(&MessagesStreamEvent::ContentBlockDelta { index: 0, delta: ContentBlockDelta::InputJsonDelta { partial_json: String::new() } }, &mut response);\n// replaying response.tool_calls in ChatMessage::Assistant builds a tool_use with \"input\": null\n```\n\nThe fix uses an empty object when the arguments are missing or do not\nparse, in place of `Value::Null`. Tool calls that have arguments are\nconverted as before.\n\nThe new test\n`test_build_request_sends_empty_object_for_tool_call_without_args`\nstreams a tool call without arguments through `append_delta_from_chunk`,\nadds a second tool call built without `args`, and checks that both are\nsent with `\"input\": {}`. It fails on main (`left: Null, right: Object\n{}`) and passes with the fix. `cargo test -p swiftide-integrations\n--features anthropic --lib` (108 tests), `cargo clippy -p\nswiftide-integrations --features anthropic --all-targets -- -D warnings`\nand `cargo fmt --all --check` pass.\n\nI made this change with help from Claude Code, and I reviewed the diff\nand the test results myself.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n\n<!-- This is an auto-generated comment: release notes by coderabbit.ai\n-->\n\n<!-- coderabbit-ai-generated:v1 -->\n\n## Summary by CodeRabbit\n\n* **Bug Fixes**\n* Tool calls with missing or invalid arguments now serialize with an\nempty JSON object (`{}`), including streamed tool calls with empty\narguments.\n\n<!-- end of auto-generated comment: release notes by coderabbit.ai -->\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-09T15:53:12+01:00",
+          "tree_id": "705d0c700b6ccbc507dbbb173ef1c978f6906f4b",
+          "url": "https://github.com/bosun-ai/swiftide/commit/ae391f689eb1a529f63402eed38e5f8999b6be57"
+        },
+        "date": 1796828763815,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "load_1",
+            "value": 1,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "load_10",
+            "value": 1,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "run_local_pipeline",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redis",
+            "value": 928224,
+            "range": "± 25264",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redb",
+            "value": 247296,
+            "range": "± 1852",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/8",
+            "value": 1854,
+            "range": "± 2519",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/32",
+            "value": 6766,
+            "range": "± 6944",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/128",
+            "value": 26438,
+            "range": "± 31629",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/2",
+            "value": 4159173,
+            "range": "± 16813",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/2",
+            "value": 2091241,
+            "range": "± 9969",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/8",
+            "value": 16644779,
+            "range": "± 39780",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/8",
+            "value": 2104282,
+            "range": "± 10027",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/32",
+            "value": 66535939,
+            "range": "± 313174",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
+            "value": 2114423,
+            "range": "± 8319",
             "unit": "ns/iter"
           }
         ]
