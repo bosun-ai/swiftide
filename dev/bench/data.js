@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796824394636,
+  "lastUpdate": 1796828464587,
   "repoUrl": "https://github.com/bosun-ai/swiftide",
   "entries": {
     "Rust Benchmark": [
@@ -39611,6 +39611,114 @@ window.BENCHMARK_DATA = {
             "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
             "value": 2102103,
             "range": "± 2631",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "timonv@gmail.com",
+            "name": "Timon Vonk",
+            "username": "timonv"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "069fc953273ef60392ca64ff218070e4eb7d5379",
+          "message": "fix(ci): restore PR checks and install protoc from Ubuntu (#1277)\n\nGitHub blocks `pull_request_target` by default, so the two required PR\njobs never start. Run them on `pull_request` with a read-only token and\nkeep their check names. Title errors appear in the check, and a\nmaintainer applies the `breaking change` label when a title has a `!`\nmarker. The check runs again when the label changes.\n\nInstall `protobuf-compiler` and `libprotobuf-dev` from Ubuntu in the\njobs that need them. Ubuntu supplies the compiler and its standard\nschema imports, so these jobs no longer make GitHub release downloads\nfor `protoc`.\n\n- `actionlint`, ShellCheck, and six label cases passed.\n- Both required PR checks passed on GitHub after the trigger change.\n- Packaged `protoc` 3.21.12 compiled the Lance schemas on Ubuntu 24.04\nand 26.04.\n\n[Blocked PR\nrun](https://github.com/bosun-ai/swiftide/actions/runs/48128891685) ·\n[GitHub\npolicy](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target#default-policy-for-pull_request_target)\n· [Ubuntu\npackage](https://packages.ubuntu.com/en/resolute/devel/protobuf-compiler)\n· [Separate Cargo Deny\nfix](https://github.com/bosun-ai/swiftide/pull/1276)\n\n\n<!-- This is an auto-generated comment: release notes by coderabbit.ai\n-->\n\n<!-- coderabbit-ai-generated:v1 -->\n\n## Summary by CodeRabbit\n\n* **Chores**\n* Updated automated checks to install required system tools with\nretries, improving consistency across benchmark, coverage, lint, test,\ndocumentation, and release workflows.\n* Pull request title checks now run on pull request events, and titles\nmarked as breaking changes require a maintainer to apply the\ncorresponding label.\n* Removed automated status comments and automatic application of the\nbreaking-change label.\n\n<!-- end of auto-generated comment: release notes by coderabbit.ai -->",
+          "timestamp": "2026-12-09T15:51:28+01:00",
+          "tree_id": "0ec6888bdb89119eff2376755489bb9e17ee1fb4",
+          "url": "https://github.com/bosun-ai/swiftide/commit/069fc953273ef60392ca64ff218070e4eb7d5379"
+        },
+        "date": 1796828462386,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "load_1",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "load_10",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "run_local_pipeline",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redis",
+            "value": 495315,
+            "range": "± 57474",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redb",
+            "value": 144116,
+            "range": "± 12744",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/8",
+            "value": 1506,
+            "range": "± 2040",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/32",
+            "value": 5466,
+            "range": "± 5356",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/128",
+            "value": 21598,
+            "range": "± 19710",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/2",
+            "value": 4148252,
+            "range": "± 16310",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/2",
+            "value": 2078909,
+            "range": "± 5851",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/8",
+            "value": 16556413,
+            "range": "± 117711",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/8",
+            "value": 2082669,
+            "range": "± 5041",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/32",
+            "value": 66389704,
+            "range": "± 863686",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
+            "value": 2096321,
+            "range": "± 6481",
             "unit": "ns/iter"
           }
         ]
