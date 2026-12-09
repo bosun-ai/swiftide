@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796828767223,
+  "lastUpdate": 1796829779197,
   "repoUrl": "https://github.com/bosun-ai/swiftide",
   "entries": {
     "Rust Benchmark": [
@@ -39827,6 +39827,114 @@ window.BENCHMARK_DATA = {
             "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
             "value": 2114423,
             "range": "± 8319",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "82875882+pcbeingused33@users.noreply.github.com",
+            "name": "Alex Castillo González",
+            "username": "pcbeingused33"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e488b9a395ab5cb8a9840e514189876f79608121",
+          "message": "fix(integrations): read the first text block in Anthropic prompt responses (#1275)\n\n`SimplePrompt` for Anthropic only looks at the first content block of\nthe response and requires it to be text. When the model returns a\nthinking block before the answer, `prompt` fails with `PermanentError(No\ntext in response)` even though the text is there. This also affects\n`prompt_dyn` users such as the indexing transformers. Current Claude\nmodels (including the default prompt model, `claude-sonnet-5-5`) run\nadaptive thinking when the request omits `thinking`, and return a\n`thinking` block (empty by default) before the text, so the default\nconfiguration can hit this.\n\nThe fix takes the first text block and skips the others, which matches\nhow `chat_completion` already reads responses for this provider. The\nexisting errors for empty content (\"No messages in response\") and for a\nresponse without any text (\"No text in response\") stay the same.\n\nA wiremock test returns a thinking block followed by a text block. It\nfails on master with `No text in response` and passes with this change.\nThe `anthropic` unit tests, `cargo +nightly fmt --check` and clippy on\n`swiftide-integrations` with the `anthropic` feature pass.\n\nThis change was prepared with AI assistance.\n\n\n<!-- This is an auto-generated comment: release notes by coderabbit.ai\n-->\n\n<!-- coderabbit-ai-generated:v1 -->\n\n## Summary by CodeRabbit\n\n* **Bug Fixes**\n* Prompt responses now return the first text block even when non-text\ncontent, such as a thinking block, appears before it.\n* Responses with no content or no text block continue to return an\nerror.\n\n<!-- end of auto-generated comment: release notes by coderabbit.ai -->\n\nCo-authored-by: Timon Vonk <timonv@gmail.com>",
+          "timestamp": "2026-12-09T15:13:12Z",
+          "tree_id": "4fd1ec0a3ef3f9900d45a9f48ec2abc3d6864e60",
+          "url": "https://github.com/bosun-ai/swiftide/commit/e488b9a395ab5cb8a9840e514189876f79608121"
+        },
+        "date": 1796829776520,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "load_1",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "load_10",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "run_local_pipeline",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redis",
+            "value": 605673,
+            "range": "± 82352",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redb",
+            "value": 105169,
+            "range": "± 450",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/8",
+            "value": 1556,
+            "range": "± 1146",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/32",
+            "value": 5668,
+            "range": "± 4172",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/128",
+            "value": 22010,
+            "range": "± 11076",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/2",
+            "value": 4200881,
+            "range": "± 23631",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/2",
+            "value": 2104879,
+            "range": "± 11577",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/8",
+            "value": 16715966,
+            "range": "± 56800",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/8",
+            "value": 2096262,
+            "range": "± 11860",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/32",
+            "value": 67061762,
+            "range": "± 321204",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
+            "value": 2141294,
+            "range": "± 13132",
             "unit": "ns/iter"
           }
         ]
