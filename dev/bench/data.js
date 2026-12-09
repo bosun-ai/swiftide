@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796736927967,
+  "lastUpdate": 1796822273681,
   "repoUrl": "https://github.com/bosun-ai/swiftide",
   "entries": {
     "Rust Benchmark": [
@@ -39395,6 +39395,114 @@ window.BENCHMARK_DATA = {
             "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
             "value": 2101286,
             "range": "± 6448",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "goingforstudying@gmail.com",
+            "name": "goingforstudying-ctrl",
+            "username": "goingforstudying-ctrl"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "11590a22e98e05d6a34687b51ecdb86b274a5a4f",
+          "message": "fix(agents): Ensure agents always have the correct stop state on error (#1272)\n\nRan into this while wiring an agent to a remote message-history backend:\nif `next_completion` errors while the agent loop is running (or the\ndeferred tool-call invocation inside the loop does), `run_agent` returns\nthe error but leaves the state as `Running`. Every later `query`/`run`\nthen fails with `AlreadyRunning`, and there's no way to recover short of\nrebuilding the agent. One transient hiccup from the backend and the\nagent is wedged for good.\n\nThe `step` path already stops the agent on error; the loop's two other\nerror exits didn't. I pulled the loop into `run_loop` so every error\nexit goes through the same `stop_with_error` path. Tool-calls-over-limit\nkeeps its existing behavior, since `stop` returns early once the agent\nis stopped and the original stop reason survives.\n\nAdded a regression test with a history backend that fails one chosen\ncall: the run errors, the agent ends up stopped with\n`StopReason::Error`, and it can run again once the backend recovers.\nVerified it fails without the fix (agent stays `Running`). `cargo test\n-p swiftide-agents` passes, plus fmt and clippy.\n\n\n<!-- This is an auto-generated comment: release notes by coderabbit.ai\n-->\n\n<!-- coderabbit-ai-generated:v1 -->\n\n## Summary by CodeRabbit\n\n* **Bug Fixes**\n* Agent runs now report errors encountered during execution and stop\nwith an error status instead of leaving the agent running.\n* Agents stop with a “No new messages” status after successful\ncompletion. The same agent can be run again after a failed attempt.\n\n<!-- end of auto-generated comment: release notes by coderabbit.ai -->",
+          "timestamp": "2026-12-09T14:05:22+01:00",
+          "tree_id": "0eaa516e5fd5db29d76c33cf1157786ef0972a50",
+          "url": "https://github.com/bosun-ai/swiftide/commit/11590a22e98e05d6a34687b51ecdb86b274a5a4f"
+        },
+        "date": 1796822270352,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "load_1",
+            "value": 1,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "load_10",
+            "value": 1,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "run_local_pipeline",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redis",
+            "value": 942461,
+            "range": "± 25725",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redb",
+            "value": 249960,
+            "range": "± 5965",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/8",
+            "value": 1867,
+            "range": "± 2444",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/32",
+            "value": 6766,
+            "range": "± 7196",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/128",
+            "value": 26236,
+            "range": "± 21088",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/2",
+            "value": 4161476,
+            "range": "± 19214",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/2",
+            "value": 2091266,
+            "range": "± 8653",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/8",
+            "value": 16632225,
+            "range": "± 77610",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/8",
+            "value": 2096042,
+            "range": "± 4510",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/32",
+            "value": 66554792,
+            "range": "± 286178",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
+            "value": 2117815,
+            "range": "± 4530",
             "unit": "ns/iter"
           }
         ]
