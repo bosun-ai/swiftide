@@ -496,6 +496,22 @@ impl Agent {
 
         self.state = state::State::Running;
 
+        // Once running, every error out of the loop must stop the agent;
+        // returning early leaves it `Running` and the next call fails with
+        // `AlreadyRunning`.
+        if let Err(err) = self.run_loop(just_once).await {
+            self.stop_with_error(&err).await;
+            tracing::error!(error = ?err, "Agent stopped with error {err}");
+            return Err(err);
+        }
+
+        // If there are no new messages, ensure we update our state
+        self.stop(StopReason::NoNewMessages).await;
+
+        Ok(())
+    }
+
+    async fn run_loop(&mut self, just_once: bool) -> Result<(), AgentError> {
         let mut loop_counter = 0;
 
         while let Some(messages) = self
@@ -519,22 +535,13 @@ impl Agent {
                 continue;
             }
 
-            let result = self.step(&messages, loop_counter).await;
-
-            if let Err(err) = result {
-                self.stop_with_error(&err).await;
-                tracing::error!(error = ?err, "Agent stopped with error {err}");
-                return Err(err);
-            }
+            self.step(&messages, loop_counter).await?;
 
             if just_once || self.state.is_stopped() {
                 break;
             }
             loop_counter += 1;
         }
-
-        // If there are no new messages, ensure we update our state
-        self.stop(StopReason::NoNewMessages).await;
 
         Ok(())
     }
@@ -1994,5 +2001,83 @@ mod tests {
         assert!(agent.find_tool_by_name("stop").is_none());
         // Check that our provided tool is still present
         assert!(agent.find_tool_by_name("mock_tool").is_some());
+    }
+
+    /// Fails `history()` on a single chosen call, standing in for a transient
+    /// failure of a remote context backend.
+    #[derive(Debug, Default)]
+    struct FlakyHistory {
+        inner: std::sync::Mutex<Vec<ChatMessage>>,
+        calls: std::sync::atomic::AtomicUsize,
+        fail_on: usize,
+    }
+
+    impl FlakyHistory {
+        fn failing_on_call(fail_on: usize) -> Self {
+            Self {
+                fail_on,
+                ..Default::default()
+            }
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl swiftide_core::MessageHistory for FlakyHistory {
+        async fn history(&self) -> anyhow::Result<Vec<ChatMessage>> {
+            if self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1 == self.fail_on {
+                anyhow::bail!("history backend unavailable");
+            }
+            Ok(self.inner.lock().unwrap().clone())
+        }
+
+        async fn push_owned(&self, item: ChatMessage) -> anyhow::Result<()> {
+            self.inner.lock().unwrap().push(item);
+            Ok(())
+        }
+
+        async fn overwrite(&self, items: Vec<ChatMessage>) -> anyhow::Result<()> {
+            *self.inner.lock().unwrap() = items;
+            Ok(())
+        }
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn test_agent_stops_when_the_context_fails_mid_run() {
+        let mock_llm = MockChatCompletion::new();
+        let chat_request = chat_request! {
+            user!("Hello");
+            tools = []
+        };
+        mock_llm.expect_complete(
+            chat_request,
+            Ok(chat_response! { "Hi there"; tool_calls = [] }),
+        );
+
+        // The first `next_completion` inside the loop is the third history
+        // read of the run; fail that one.
+        let mut context = DefaultContext::default();
+        context.with_message_history(FlakyHistory::failing_on_call(3));
+
+        let mut agent = Agent::builder()
+            .context(context)
+            .llm(&mock_llm)
+            .no_system_prompt()
+            .build()
+            .unwrap();
+
+        let error = agent.query("Hello").await.unwrap_err();
+        assert!(matches!(error, AgentError::MessageHistoryError(_)));
+        assert!(
+            !agent.is_running(),
+            "a failed run must not leave the agent running"
+        );
+        assert!(matches!(
+            agent.state(),
+            crate::state::State::Stopped(crate::state::StopReason::Error)
+        ));
+
+        // Once the context recovers, the same agent can run again
+        agent.run().await.unwrap();
+        assert!(agent.is_stopped());
     }
 }
