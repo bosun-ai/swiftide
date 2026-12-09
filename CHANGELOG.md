@@ -2,6 +2,37 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.35.0](https://github.com/bosun-ai/swiftide/compare/v0.34.1...v0.35.0) - 2026-12-09
+
+### New features
+
+- [f3720a3](https://github.com/bosun-ai/swiftide/commit/f3720a3cba1f3c28b0a7882ec535f25197d253f1) *(openai)*  [**breaking**] Report prompt cache writes ([#1263](https://github.com/bosun-ai/swiftide/pull/1263))
+
+**BREAKING CHANGE**: report prompt cache writes ([#1263](https://github.com/bosun-ai/swiftide/pull/1263))
+
+### Bug fixes
+
+- [11590a2](https://github.com/bosun-ai/swiftide/commit/11590a22e98e05d6a34687b51ecdb86b274a5a4f) *(agents)*  Ensure agents always have the correct stop state on error ([#1272](https://github.com/bosun-ai/swiftide/pull/1272))
+
+- [ae391f6](https://github.com/bosun-ai/swiftide/commit/ae391f689eb1a529f63402eed38e5f8999b6be57) *(anthropic)*  Send an empty object as the input of a tool call without arguments ([#1270](https://github.com/bosun-ai/swiftide/pull/1270))
+
+- [e488b9a](https://github.com/bosun-ai/swiftide/commit/e488b9a395ab5cb8a9840e514189876f79608121) *(integrations)*  Read the first text block in Anthropic prompt responses ([#1275](https://github.com/bosun-ai/swiftide/pull/1275))
+
+- [163a324](https://github.com/bosun-ai/swiftide/commit/163a32400fc850339dd51e7c6a2720c84c25dbcf) *(integrations)*  Report Bedrock prompt cache writes separately from cache reads ([#1271](https://github.com/bosun-ai/swiftide/pull/1271))
+
+- [278174c](https://github.com/bosun-ai/swiftide/commit/278174c82c086875ba8b184fc5ccae14ff8bbe6b) *(ollama)*  Read OLLAMA_API_KEY and send Authorization header ([#1269](https://github.com/bosun-ai/swiftide/pull/1269))
+
+- [26050bd](https://github.com/bosun-ai/swiftide/commit/26050bd8e17ab996410efdce26181f82f1c69234) *(openai)*  Forward extra_body in SimplePrompt and StructuredPrompt ([#1268](https://github.com/bosun-ai/swiftide/pull/1268))
+
+### Miscellaneous
+
+- [0000000](https://github.com/bosun-ai/swiftide/commit/0000000)  Update Cargo.toml dependencies
+
+
+**Full Changelog**: https://github.com/bosun-ai/swiftide/compare/0.34.1...0.35.0
+
+
+
 ## [0.34.1](https://github.com/bosun-ai/swiftide/compare/v0.34.0...v0.34.1) - 2026-12-01
 
 ### New features
