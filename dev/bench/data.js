@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796822273681,
+  "lastUpdate": 1796824394636,
   "repoUrl": "https://github.com/bosun-ai/swiftide",
   "entries": {
     "Rust Benchmark": [
@@ -39503,6 +39503,114 @@ window.BENCHMARK_DATA = {
             "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
             "value": 2117815,
             "range": "± 4530",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "timonv@gmail.com",
+            "name": "Timon Vonk",
+            "username": "timonv"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "9fc99e1729dabb199c389c04cbd615aae6eb1fac",
+          "message": "fix(deps): update serde_json to 1.0.157 (#1276)\n\nCargo Deny blocks PRs because Swiftide resolves `serde_json` 1.0.154.\nRaise the workspace minimum and lockfile to 1.0.157, which addresses all\nthree reported advisories. This changes no public API or schema.\n\n\n[RUSTSEC-2026-0659](https://rustsec.org/advisories/RUSTSEC-2026-0659.html)\n·\n[RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649.html)\n·\n[RUSTSEC-2026-0650](https://rustsec.org/advisories/RUSTSEC-2026-0650.html)\n\n- `cargo deny --workspace --locked check` passed against a fresh\nadvisory database. Existing warnings for yanked dependencies still\nappear.\n- `cargo test --locked -p swiftide-core` passed 104 unit tests and four\ndoc tests.\n- `cargo +nightly fmt --all -- --check` passed.\n\n\n<!-- This is an auto-generated comment: release notes by coderabbit.ai\n-->\n\n<!-- coderabbit-ai-generated:v1 -->\n\n## Summary by CodeRabbit\n\n* **Chores**\n  * Updated project configuration. No user-visible changes are expected.\n\n<!-- end of auto-generated comment: release notes by coderabbit.ai -->",
+          "timestamp": "2026-12-09T14:42:42+01:00",
+          "tree_id": "340ece25370c6052e7e2616d1930ec9224ff18c8",
+          "url": "https://github.com/bosun-ai/swiftide/commit/9fc99e1729dabb199c389c04cbd615aae6eb1fac"
+        },
+        "date": 1796824391557,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "load_1",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "load_10",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "run_local_pipeline",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redis",
+            "value": 651236,
+            "range": "± 22008",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redb",
+            "value": 186270,
+            "range": "± 3493",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/8",
+            "value": 1508,
+            "range": "± 2007",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/32",
+            "value": 5530,
+            "range": "± 5114",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/128",
+            "value": 21536,
+            "range": "± 21291",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/2",
+            "value": 4152664,
+            "range": "± 12257",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/2",
+            "value": 2084213,
+            "range": "± 11479",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/8",
+            "value": 16584127,
+            "range": "± 66448",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/8",
+            "value": 2088041,
+            "range": "± 4558",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/32",
+            "value": 66352517,
+            "range": "± 276967",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
+            "value": 2102103,
+            "range": "± 2631",
             "unit": "ns/iter"
           }
         ]
