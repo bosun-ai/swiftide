@@ -154,6 +154,10 @@ impl CodeSplitter {
                         self.chunk_node(child, source, last_end, Some(current_chunk));
                     current_chunk = sub_chunks.pop().unwrap_or_default();
                     new_chunks.extend(sub_chunks);
+                    // A single character can be wider than the maximum, it cannot be extended
+                    if current_chunk.len() > self.max_bytes() {
+                        new_chunks.push(std::mem::take(&mut current_chunk));
+                    }
                 } else {
                     // NOTE: if the current chunk was smaller than then the min_bytes, then it is
                     // discarded here
@@ -194,7 +198,10 @@ impl CodeSplitter {
                 // A single character is larger than the maximum, keep it whole
                 end = rest.chars().next().map_or(rest.len(), char::len_utf8);
             }
-            chunks.push(rest[..end].to_string());
+            // Like elsewhere, pieces that are not larger than the minimum are discarded
+            if end > self.min_bytes() {
+                chunks.push(rest[..end].to_string());
+            }
             rest = &rest[end..];
         }
 
@@ -344,6 +351,42 @@ mod test {
 
         assert!(chunks.iter().all(|chunk| chunk.len() <= 40));
         assert_eq!(chunks.concat(), text.trim_end());
+    }
+
+    #[test]
+    fn test_oversized_character_leaf_keeps_chunk_invariant() {
+        let splitter = CodeSplitter::builder()
+            .try_language(SupportedLanguages::Python)
+            .unwrap()
+            .chunk_size(2)
+            .build()
+            .unwrap();
+
+        let text = "#€\nx = 1\n";
+        let chunks = splitter.split(text).unwrap();
+
+        assert_eq!(chunks.concat(), text.trim_end());
+    }
+
+    #[test]
+    fn test_leaf_pieces_respect_min_bytes() {
+        let splitter = CodeSplitter::builder()
+            .try_language(SupportedLanguages::Python)
+            .unwrap()
+            .chunk_size(39..40)
+            .build()
+            .unwrap();
+
+        let text = format!("#{}€\n", "a".repeat(37));
+        let chunks = splitter.split(&text).unwrap();
+
+        // Kept chunks are larger than the minimum and at most the maximum
+        assert!(
+            chunks
+                .iter()
+                .all(|chunk| chunk.len() > 39 && chunk.len() <= 40),
+            "{chunks:?}"
+        );
     }
 
     #[test]
