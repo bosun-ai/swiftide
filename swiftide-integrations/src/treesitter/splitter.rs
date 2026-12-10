@@ -123,6 +123,16 @@ impl CodeSplitter {
         let mut new_chunks: Vec<String> = Vec::new();
         let mut current_chunk = current_chunk.unwrap_or_default();
 
+        // A leaf (for example a long comment or string) has no children to recurse into, so its
+        // text would otherwise be dropped. Split it by bytes instead.
+        if node.child_count() == 0 {
+            current_chunk += &source[last_end..node.end_byte()];
+            if current_chunk.trim().is_empty() {
+                return Vec::new();
+            }
+            return self.split_by_bytes(&current_chunk);
+        }
+
         for child in node.children(&mut node.walk()) {
             debug_assert!(
                 current_chunk.len() <= self.max_bytes(),
@@ -144,6 +154,10 @@ impl CodeSplitter {
                         self.chunk_node(child, source, last_end, Some(current_chunk));
                     current_chunk = sub_chunks.pop().unwrap_or_default();
                     new_chunks.extend(sub_chunks);
+                    // A single character can be wider than the maximum, it cannot be extended
+                    if current_chunk.len() > self.max_bytes() {
+                        new_chunks.push(std::mem::take(&mut current_chunk));
+                    }
                 } else {
                     // NOTE: if the current chunk was smaller than then the min_bytes, then it is
                     // discarded here
@@ -164,6 +178,38 @@ impl CodeSplitter {
         }
 
         new_chunks
+    }
+
+    /// Splits text that cannot be split along syntax boundaries into pieces of at most
+    /// `max_bytes`, respecting utf8 character boundaries. The last piece is always returned
+    /// (when not empty) as the trailing chunk, so the caller can keep appending to it and applies
+    /// the minimum size like for any other trailing chunk.
+    fn split_by_bytes(&self, text: &str) -> Vec<String> {
+        let max_bytes = self.max_bytes();
+        let mut chunks = Vec::new();
+        let mut rest = text;
+
+        while rest.len() > max_bytes {
+            let mut end = max_bytes;
+            while !rest.is_char_boundary(end) {
+                end -= 1;
+            }
+            if end == 0 {
+                // A single character is larger than the maximum, keep it whole
+                end = rest.chars().next().map_or(rest.len(), char::len_utf8);
+            }
+            // Like elsewhere, pieces that are not larger than the minimum are discarded
+            if end > self.min_bytes() {
+                chunks.push(rest[..end].to_string());
+            }
+            rest = &rest[end..];
+        }
+
+        if !rest.is_empty() {
+            chunks.push(rest.to_string());
+        }
+
+        chunks
     }
 
     /// Splits the given code into chunks based on the chunk size.
@@ -289,6 +335,89 @@ mod test {
                 "\n    println!(\"Goodbye, World!\");\n}",
             ]
         );
+    }
+
+    #[test]
+    fn test_leaf_larger_than_max_bytes_is_not_dropped() {
+        let splitter = CodeSplitter::builder()
+            .try_language(SupportedLanguages::Python)
+            .unwrap()
+            .chunk_size(40)
+            .build()
+            .unwrap();
+
+        let text = "x = 1\n# a comment that is longer than the maximum chunk size ééé\ny = 2\n";
+        let chunks = splitter.split(text).unwrap();
+
+        assert!(chunks.iter().all(|chunk| chunk.len() <= 40));
+        assert_eq!(chunks.concat(), text.trim_end());
+    }
+
+    #[test]
+    fn test_oversized_character_leaf_keeps_chunk_invariant() {
+        let splitter = CodeSplitter::builder()
+            .try_language(SupportedLanguages::Python)
+            .unwrap()
+            .chunk_size(2)
+            .build()
+            .unwrap();
+
+        let text = "#€\nx = 1\n";
+        let chunks = splitter.split(text).unwrap();
+
+        assert_eq!(chunks.concat(), text.trim_end());
+    }
+
+    #[test]
+    fn test_leaf_pieces_respect_min_bytes() {
+        let splitter = CodeSplitter::builder()
+            .try_language(SupportedLanguages::Python)
+            .unwrap()
+            .chunk_size(39..40)
+            .build()
+            .unwrap();
+
+        let text = format!("#{}€\n", "a".repeat(37));
+        let chunks = splitter.split(&text).unwrap();
+
+        // Kept chunks are larger than the minimum and at most the maximum
+        assert!(
+            chunks
+                .iter()
+                .all(|chunk| chunk.len() > 39 && chunk.len() <= 40),
+            "{chunks:?}"
+        );
+    }
+
+    #[test]
+    fn test_split_by_bytes_boundaries() {
+        let splitter = CodeSplitter::builder()
+            .try_language(SupportedLanguages::Python)
+            .unwrap()
+            .chunk_size(4)
+            .build()
+            .unwrap();
+
+        // Exactly max_bytes stays a single piece
+        assert_eq!(splitter.split_by_bytes("abcd"), vec!["abcd"]);
+        assert_eq!(splitter.split_by_bytes("abcde"), vec!["abcd", "e"]);
+        // Never splits inside a multibyte character
+        assert_eq!(splitter.split_by_bytes("abcé"), vec!["abc", "é"]);
+        // A character larger than max_bytes is kept whole
+        assert_eq!(splitter.split_by_bytes("€€"), vec!["€", "€"]);
+    }
+
+    #[test]
+    fn test_whitespace_only_text() {
+        let splitter = CodeSplitter::builder()
+            .try_language(SupportedLanguages::Python)
+            .unwrap()
+            .chunk_size(50)
+            .build()
+            .unwrap();
+
+        let chunks = splitter.split("  \n\n").unwrap();
+        assert!(chunks.is_empty(), "{chunks:?}");
     }
 
     #[test]
