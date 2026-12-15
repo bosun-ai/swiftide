@@ -1,3 +1,6 @@
+#[cfg(feature = "tree-sitter-delphi")]
+pub(super) mod delphi;
+
 // https://github.com/tree-sitter/tree-sitter-ruby/blob/master/queries/tags.scm
 pub mod ruby {
     use crate::treesitter::syntax::{Queries, TreeSitter};

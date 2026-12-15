@@ -82,6 +82,7 @@ tree-sitter-solidity = { workspace = true, optional = true }
 tree-sitter-c = { workspace = true, optional = true }
 tree-sitter-cpp = { workspace = true, optional = true }
 tree-sitter-c-sharp = { workspace = true, optional = true }
+tree-sitter-delphi = { version = "0.2", default-features = false, optional = true }
 tree-sitter-elixir = { workspace = true, optional = true }
 tree-sitter-html = { workspace = true, optional = true }
 tree-sitter-php = { workspace = true, optional = true }
@@ -210,6 +211,7 @@ tree-sitter = [
 ]
 # Perl grammar, opt-in as few users need it
 tree-sitter-perl = ["tree-sitter", "dep:ts-parser-perl"]
+tree-sitter-delphi = ["tree-sitter", "dep:tree-sitter-delphi"]
 # OpenAI for embedding and prompting
 openai = [
   "dep:async-openai",

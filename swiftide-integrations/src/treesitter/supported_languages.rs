@@ -78,6 +78,10 @@ pub enum SupportedLanguages {
         to_string = "C++"
     )]
     Cpp,
+    /// Delphi units, packages and programs.
+    #[cfg(feature = "tree-sitter-delphi")]
+    #[serde(alias = "delphi")]
+    Delphi,
     #[serde(alias = "elixir")]
     Elixir,
     #[serde(alias = "html", alias = "Html")]
@@ -133,6 +137,8 @@ impl SupportedLanguages {
                 queries: None,
                 omit: None,
             },
+            #[cfg(feature = "tree-sitter-delphi")]
+            Self::Delphi => &queries::delphi::SUPPORT,
             Self::Elixir => &TreeSitter {
                 grammar: || tree_sitter_elixir::LANGUAGE.into(),
                 extensions: &["ex", "exs"],
