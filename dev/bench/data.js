@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797344570575,
+  "lastUpdate": 1797353166788,
   "repoUrl": "https://github.com/bosun-ai/swiftide",
   "entries": {
     "Rust Benchmark": [
@@ -40475,6 +40475,114 @@ window.BENCHMARK_DATA = {
             "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
             "value": 2121111,
             "range": "± 7310",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "155570396+SwabbieBosun@users.noreply.github.com",
+            "name": "Swabbie (Bosun)",
+            "username": "SwabbieBosun"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "7e23425379b8c1b5633e4d9ce9664b80eebb0bfd",
+          "message": "chore: release v0.35.0 (#1274)\n\n## 🤖 New release\n\n* `swiftide-core`: 0.34.1 -> 0.35.0 (⚠ API breaking changes)\n* `swiftide-macros`: 0.34.1 -> 0.35.0\n* `swiftide-indexing`: 0.34.1 -> 0.35.0 (✓ API compatible changes)\n* `swiftide-tasks`: 0.34.1 -> 0.35.0\n* `swiftide-agents`: 0.34.1 -> 0.35.0 (✓ API compatible changes)\n* `swiftide-agents-contrib`: 0.34.1 -> 0.35.0 (✓ API compatible changes)\n* `swiftide-integrations`: 0.34.1 -> 0.35.0 (⚠ API breaking changes)\n* `swiftide-langfuse`: 0.34.1 -> 0.35.0 (✓ API compatible changes)\n* `swiftide-query`: 0.34.1 -> 0.35.0 (✓ API compatible changes)\n* `swiftide`: 0.34.1 -> 0.35.0 (✓ API compatible changes)\n\n### ⚠ `swiftide-core` breaking changes\n\n```text\n--- failure constructible_struct_adds_field: struct exhaustively constructible through public API adds field ---\n\nDescription:\nA pub struct that could be exhaustively constructed with a literal using only public API has a new pub field, breaking existing exhaustive literals.\n        ref: https://doc.rust-lang.org/reference/expressions/struct-expr.html\n       impl: https://github.com/obi1kenobi/cargo-semver-checks/tree/v0.51.0/src/lints/constructible_struct_adds_field.ron\n\nFailed in:\n  field PromptTokensDetails.cache_write_tokens in /tmp/.tmpUN5JpV/swiftide/swiftide-core/src/chat_completion/chat_completion_response.rs:240\n```\n\n### ⚠ `swiftide-integrations` breaking changes\n\n```text\n--- failure auto_trait_impl_removed: auto trait no longer implemented ---\n\nDescription:\nA public type has stopped implementing one or more auto traits. This can break downstream code that depends on the traits being implemented.\n        ref: https://doc.rust-lang.org/reference/special-types-and-traits.html#auto-traits\n       impl: https://github.com/obi1kenobi/cargo-semver-checks/tree/v0.51.0/src/lints/auto_trait_impl_removed.ron\n\nFailed in:\n  type CodeParser is no longer UnwindSafe, in /tmp/.tmpUN5JpV/swiftide/swiftide-integrations/src/treesitter/code_tree.rs:12\n  type CodeParser is no longer RefUnwindSafe, in /tmp/.tmpUN5JpV/swiftide/swiftide-integrations/src/treesitter/code_tree.rs:12\n  type CodeTree is no longer UnwindSafe, in /tmp/.tmpUN5JpV/swiftide/swiftide-integrations/src/treesitter/code_tree.rs:48\n  type CodeTree is no longer RefUnwindSafe, in /tmp/.tmpUN5JpV/swiftide/swiftide-integrations/src/treesitter/code_tree.rs:48\n\n--- failure enum_no_repr_variant_discriminant_changed: enum variant had its discriminant change value ---\n\nDescription:\nThe enum's variant had its discriminant value change. This breaks downstream code that used its value via a numeric cast like `as isize`.\n        ref: https://doc.rust-lang.org/reference/items/enumerations.html#assigning-discriminant-values\n       impl: https://github.com/obi1kenobi/cargo-semver-checks/tree/v0.51.0/src/lints/enum_no_repr_variant_discriminant_changed.ron\n\nFailed in:\n  variant SupportedLanguages::C 9 -> 10 in /tmp/.tmpUN5JpV/swiftide/swiftide-integrations/src/treesitter/supported_languages.rs:77\n  variant SupportedLanguages::Cpp 10 -> 11 in /tmp/.tmpUN5JpV/swiftide/swiftide-integrations/src/treesitter/supported_languages.rs:85\n  variant SupportedLanguages::Elixir 11 -> 13 in /tmp/.tmpUN5JpV/swiftide/swiftide-integrations/src/treesitter/supported_languages.rs:91\n  variant SupportedLanguages::HTML 12 -> 15 in /tmp/.tmpUN5JpV/swiftide/swiftide-integrations/src/treesitter/supported_languages.rs:104\n  variant SupportedLanguages::PHP 13 -> 16 in /tmp/.tmpUN5JpV/swiftide/swiftide-integrations/src/treesitter/supported_languages.rs:106\n  variant SupportedLanguages::Perl 14 -> 17 in /tmp/.tmpUN5JpV/swiftide/swiftide-integrations/src/treesitter/supported_languages.rs:109\n```\n\n<details><summary><i><b>Changelog</b></i></summary><p>\n\n\n\n\n\n\n\n\n\n\n## `swiftide`\n\n<blockquote>\n\n##\n[0.35.0](https://github.com/bosun-ai/swiftide/compare/v0.34.1...v0.35.0)\n- 2026-12-15\n\n### New features\n\n-\n[2396129](https://github.com/bosun-ai/swiftide/commit/23961296e8c19a3a577a64822b73608d28931e54)\n*(integrations)* Add opt-in COBOL program and copybook support\n([#1282](https://github.com/bosun-ai/swiftide/pull/1282))\n\n-\n[7f62374](https://github.com/bosun-ai/swiftide/commit/7f62374e1390b5de54eda02bdd53b78490a351e1)\n*(integrations)* Index Oracle Forms XML and text exports behind a\nfeature flag ([#1281](https://github.com/bosun-ai/swiftide/pull/1281))\n\n-\n[c33cb60](https://github.com/bosun-ai/swiftide/commit/c33cb60610ab8be3fd64281619b2c03f67ef93ee)\n*(integrations)* Add opt-in Delphi parsing and code metadata\n([#1280](https://github.com/bosun-ai/swiftide/pull/1280))\n\n-\n[99c3876](https://github.com/bosun-ai/swiftide/commit/99c3876dcd2b404651b1b6a62d8e02ffb4a09a73)\n*(integrations)* [**breaking**] Gate C# parsing behind\ntree-sitter-c-sharp\n([#1279](https://github.com/bosun-ai/swiftide/pull/1279))\n\n**BREAKING CHANGE**: C# users who enable tree-sitter must also enable\ntree-sitter-c-sharp. The all feature still includes C#.\n\n-\n[f3720a3](https://github.com/bosun-ai/swiftide/commit/f3720a3cba1f3c28b0a7882ec535f25197d253f1)\n*(openai)* [**breaking**] Report prompt cache writes\n([#1263](https://github.com/bosun-ai/swiftide/pull/1263))\n\n**BREAKING CHANGE**: report prompt cache writes\n([#1263](https://github.com/bosun-ai/swiftide/pull/1263))\n\n### Bug fixes\n\n-\n[11590a2](https://github.com/bosun-ai/swiftide/commit/11590a22e98e05d6a34687b51ecdb86b274a5a4f)\n*(agents)* Ensure agents always have the correct stop state on error\n([#1272](https://github.com/bosun-ai/swiftide/pull/1272))\n\n-\n[ae391f6](https://github.com/bosun-ai/swiftide/commit/ae391f689eb1a529f63402eed38e5f8999b6be57)\n*(anthropic)* Send an empty object as the input of a tool call without\narguments ([#1270](https://github.com/bosun-ai/swiftide/pull/1270))\n\n-\n[e488b9a](https://github.com/bosun-ai/swiftide/commit/e488b9a395ab5cb8a9840e514189876f79608121)\n*(integrations)* Read the first text block in Anthropic prompt responses\n([#1275](https://github.com/bosun-ai/swiftide/pull/1275))\n\n-\n[163a324](https://github.com/bosun-ai/swiftide/commit/163a32400fc850339dd51e7c6a2720c84c25dbcf)\n*(integrations)* Report Bedrock prompt cache writes separately from\ncache reads ([#1271](https://github.com/bosun-ai/swiftide/pull/1271))\n\n-\n[278174c](https://github.com/bosun-ai/swiftide/commit/278174c82c086875ba8b184fc5ccae14ff8bbe6b)\n*(ollama)* Read OLLAMA_API_KEY and send Authorization header\n([#1269](https://github.com/bosun-ai/swiftide/pull/1269))\n\n-\n[26050bd](https://github.com/bosun-ai/swiftide/commit/26050bd8e17ab996410efdce26181f82f1c69234)\n*(openai)* Forward extra_body in SimplePrompt and StructuredPrompt\n([#1268](https://github.com/bosun-ai/swiftide/pull/1268))\n\n### Miscellaneous\n\n-\n[b0e370a](https://github.com/bosun-ai/swiftide/commit/b0e370a780f394538664727a1c7c091e0409f221)\n*(integrations)* Route code operations through language support\n([#1283](https://github.com/bosun-ai/swiftide/pull/1283))\n\n- [0000000](https://github.com/bosun-ai/swiftide/commit/0000000) Update\nCargo.toml dependencies\n\n\n**Full Changelog**:\nhttps://github.com/bosun-ai/swiftide/compare/0.34.1...0.35.0\n</blockquote>\n\n\n</p></details>\n\n---\nThis PR was generated with\n[release-plz](https://github.com/release-plz/release-plz/).",
+          "timestamp": "2026-12-15T17:33:35+01:00",
+          "tree_id": "56639748ca3d40f57c9f9cacb77c438d6b27bbb6",
+          "url": "https://github.com/bosun-ai/swiftide/commit/7e23425379b8c1b5633e4d9ce9664b80eebb0bfd"
+        },
+        "date": 1797353164084,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "load_1",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "load_10",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "run_local_pipeline",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redis",
+            "value": 680603,
+            "range": "± 33402",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redb",
+            "value": 148545,
+            "range": "± 2987",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/8",
+            "value": 2103,
+            "range": "± 1765",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/32",
+            "value": 7678,
+            "range": "± 6161",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/128",
+            "value": 30106,
+            "range": "± 20061",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/2",
+            "value": 4167139,
+            "range": "± 18374",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/2",
+            "value": 2089230,
+            "range": "± 8375",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/8",
+            "value": 16650665,
+            "range": "± 53945",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/8",
+            "value": 2096913,
+            "range": "± 12153",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/32",
+            "value": 66434058,
+            "range": "± 323081",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
+            "value": 2123407,
+            "range": "± 12822",
             "unit": "ns/iter"
           }
         ]
