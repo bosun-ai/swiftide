@@ -2,23 +2,8 @@
 //! compound queries and unqualified names in joins.
 use super::{Kind, Module, Token, keyword, scope::Scope};
 
-pub(super) struct Table<'a> {
-    name: &'a str,
-    qualifier: &'a str,
-}
-
-// Dots inside quoted identifiers are part of the name.
-fn qualified(name: &str) -> Option<(&str, &str)> {
-    let mut quoted = false;
-    for (i, c) in name.char_indices().rev() {
-        match c {
-            '"' => quoted = !quoted,
-            '.' if !quoted => return Some((&name[..i], &name[i + 1..])),
-            _ => {}
-        }
-    }
-    None
-}
+mod table;
+use table::{Table, qualified};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Clause {
@@ -39,7 +24,7 @@ fn clauses<'a>(tokens: &'a [Token<'_>], mut clause: Clause) -> impl Iterator<Ite
             }
             ")" => outer.pop().unwrap_or(Clause::Statement),
             "SELECT" | "WHERE" | "GROUP" | "ORDER" | "SET" | "VALUES" | "UNION" | "HAVING"
-            | "LOOP" | "FOR" => Clause::Statement,
+            | "LOOP" | "FOR" | "CONNECT" | "START" | "ON" => Clause::Statement,
             "FROM" if clause != Clause::Expression => Clause::Sources,
             "JOIN" => Clause::Sources,
             _ => clause,
@@ -65,22 +50,7 @@ pub(super) fn sources<'a>(
         let t = &tokens[i];
         if expect_table && t.identifier() && !keyword(&t.upper) {
             module.refer(owner, Kind::Table, t.text, t.span.clone());
-            let alias = tokens.get(i + 1).filter(|a| {
-                a.identifier()
-                    && !keyword(&a.upper)
-                    && !matches!(
-                        a.upper.as_str(),
-                        "LEFT" | "RIGHT" | "INNER" | "FULL" | "OUTER" | "CROSS" | "NATURAL"
-                    )
-            });
-            let qualifier = alias.map_or_else(
-                || qualified(t.text).map_or(t.text, |(_, name)| name),
-                |a| a.text,
-            );
-            tables.push(Table {
-                name: t.text,
-                qualifier,
-            });
+            tables.push(Table::new(t.text, tokens.get(i + 1)));
         }
         let prev = i.checked_sub(1).map(|j| tokens[j].upper.as_str());
         expect_table = match t.upper.as_str() {
@@ -119,20 +89,25 @@ fn column_position(tokens: &[Token<'_>], i: usize) -> bool {
 
 pub(super) fn extract(module: &mut Module, owner: usize, tokens: &[Token<'_>], scope: &Scope<'_>) {
     let tables = sources(module, owner, tokens, false);
-    if tables.is_empty()
-        || tokens
+    // Nested statements can reuse aliases. Preserve their table references,
+    // but do not infer columns across query blocks.
+    let mut statements =
+        tokens
             .iter()
-            .filter(|t| t.upper == "SELECT")
-            .nth(1)
-            .is_some()
-    {
+            .enumerate()
+            .filter(|(i, token)| match token.upper.as_str() {
+                "SELECT" | "INSERT" | "DELETE" | "MERGE" => true,
+                "UPDATE" => *i == 0 || tokens[*i - 1].upper != "FOR",
+                _ => false,
+            });
+    if tables.is_empty() || statements.nth(1).is_some() {
         return;
     }
     let mut fields = false;
     for (i, clause) in clauses(tokens, Clause::Statement).enumerate() {
         let t = &tokens[i];
         match t.upper.as_str() {
-            "SELECT" | "WHERE" | "ON" | "SET" => fields = true,
+            "SELECT" | "WHERE" | "ON" | "SET" | "CONNECT" | "START" => fields = true,
             "FROM" if clause == Clause::Expression => {}
             "INTO" | "FROM" | "GROUP" | "ORDER" | "LOOP" | "FOR" => fields = false,
             _ => {}
@@ -145,13 +120,8 @@ pub(super) fn extract(module: &mut Module, owner: usize, tokens: &[Token<'_>], s
             continue;
         }
         let target = if let Some((prefix, column)) = qualified(t.text) {
-            let Some(table) = tables.iter().find(|table| {
-                if prefix.starts_with('"') {
-                    table.qualifier == prefix
-                } else {
-                    table.qualifier.eq_ignore_ascii_case(prefix)
-                }
-            }) else {
+            let mut matching = tables.iter().filter(|table| table.exposes(prefix));
+            let (Some(table), None) = (matching.next(), matching.next()) else {
                 continue;
             };
             format!("{}.{column}", table.name)

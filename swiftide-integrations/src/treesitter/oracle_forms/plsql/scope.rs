@@ -7,6 +7,7 @@ use super::{Module, Token, dependencies, keyword};
 struct Frame<'a> {
     owner: Option<usize>,
     declaring: bool,
+    cases: usize,
     routines: HashMap<&'a str, usize>,
     variables: HashSet<&'a str>,
     cursors: HashSet<&'a str>,
@@ -110,15 +111,13 @@ fn declaration<'a>(
 }
 
 pub(super) fn extract(module: &mut Module, root: Option<usize>, code: &[Token<'_>]) {
-    let mut scope = Scope::default();
-    if root.is_some() {
-        scope.0.push(Frame {
-            owner: root,
-            ..Frame::default()
-        });
-    }
+    // A PLD has no enclosing XML object, but its top-level declarations
+    // are visible to their own bodies and to later routines in the library.
+    let mut scope = Scope(vec![Frame {
+        owner: root,
+        ..Frame::default()
+    }]);
     let mut start = 0;
-    let mut cases = 0usize;
     let mut in_cursor = false;
     for (i, t) in code.iter().enumerate() {
         let prev = i.checked_sub(1).map_or("", |j| code[j].upper.as_str());
@@ -152,13 +151,24 @@ pub(super) fn extract(module: &mut Module, root: Option<usize>, code: &[Token<'_
                     start = i;
                 }
             }
-            "CASE" if prev != "END" => cases += 1,
+            "CASE" if prev != "END" => {
+                if let Some(frame) = scope.0.last_mut() {
+                    frame.cases += 1;
+                }
+            }
             "END" if matches!(next, "IF" | "LOOP") => {}
-            "END" if cases > 0 => cases -= 1,
             "END" => {
-                scope.emit(module, &code[start..i]);
-                scope.0.pop();
-                start = i;
+                // SQL CASE expressions end with a bare END. Only a CASE opened
+                // in the current block can consume its terminator.
+                if let Some(frame) = scope.0.last_mut()
+                    && frame.cases > 0
+                {
+                    frame.cases -= 1;
+                } else {
+                    scope.emit(module, &code[start..i]);
+                    scope.0.pop();
+                    start = i;
+                }
             }
             "CURSOR" if !in_cursor => {
                 if let Some(frame) = scope.0.last_mut() {
