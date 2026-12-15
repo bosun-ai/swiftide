@@ -148,11 +148,32 @@ fn merge_actions_share_the_target_and_source_aliases() {
     assert_eq!(
         targets(merge, Kind::Column),
         [
-            "emp.id", "dept.id", "emp.sal", "dept.sal", "emp.sal", "dept.id", "dept.sal"
+            "emp.id", "dept.id", "emp.sal", "dept.sal", "emp.sal", "emp.id", "emp.sal", "dept.id",
+            "dept.sal"
         ]
     );
     let nested = "MERGE INTO emp e USING (SELECT e.id FROM dept e) d ON (e.id = d.id)
         WHEN MATCHED THEN UPDATE SET e.sal = 1";
     assert_eq!(targets(nested, Kind::Table), ["emp", "dept"]);
     assert!(targets(nested, Kind::Column).is_empty());
+}
+
+#[test]
+fn merge_unqualified_targets_are_distinct_from_ambiguous_values() {
+    let merge = r#"MERGE INTO hr.emp e USING dept d ON (e.id = d.id)
+        WHEN MATCHED THEN UPDATE SET bonus = COALESCE(d.sal, base), "Pay" = amount
+        WHEN NOT MATCHED THEN INSERT (id, bonus) VALUES (d.id, amount)"#;
+    assert_eq!(
+        targets(merge, Kind::Column),
+        [
+            "hr.emp.id",
+            "dept.id",
+            "hr.emp.bonus",
+            "dept.sal",
+            r#"hr.emp."Pay""#,
+            "hr.emp.id",
+            "hr.emp.bonus",
+            "dept.id"
+        ]
+    );
 }

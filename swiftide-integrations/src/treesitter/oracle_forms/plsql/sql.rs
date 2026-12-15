@@ -9,22 +9,43 @@ use table::{Table, qualified};
 enum Clause {
     Statement,
     Sources,
+    Assignments,
+    InsertColumns,
     Expression,
+}
+
+impl Clause {
+    fn is_write_target(self, tokens: &[Token<'_>], i: usize) -> bool {
+        match self {
+            Self::InsertColumns => true,
+            Self::Assignments => {
+                i > 0
+                    && matches!(tokens[i - 1].upper.as_str(), "SET" | ",")
+                    && tokens.get(i + 1).is_some_and(|next| next.text == "=")
+            }
+            _ => false,
+        }
+    }
 }
 
 // Parentheses suspend the enclosing clause. A nested SELECT starts its own query,
 // while FROM in EXTRACT or TRIM still belongs to the expression.
 fn clauses<'a>(tokens: &'a [Token<'_>], mut clause: Clause) -> impl Iterator<Item = Clause> + 'a {
     let mut outer = Vec::new();
-    tokens.iter().map(move |t| {
+    tokens.iter().enumerate().map(move |(i, t)| {
         clause = match t.upper.as_str() {
             "(" => {
                 outer.push(clause);
-                Clause::Expression
+                if i > 0 && tokens[i - 1].upper == "INSERT" {
+                    Clause::InsertColumns
+                } else {
+                    Clause::Expression
+                }
             }
             ")" => outer.pop().unwrap_or(Clause::Statement),
-            "SELECT" | "WHERE" | "GROUP" | "ORDER" | "SET" | "VALUES" | "UNION" | "HAVING"
-            | "LOOP" | "FOR" | "CONNECT" | "START" => Clause::Statement,
+            "SET" => Clause::Assignments,
+            "SELECT" | "WHERE" | "GROUP" | "ORDER" | "VALUES" | "UNION" | "HAVING" | "LOOP"
+            | "FOR" | "CONNECT" | "START" => Clause::Statement,
             "FROM" if clause != Clause::Expression => Clause::Sources,
             "JOIN" => Clause::Sources,
             _ => clause,
@@ -99,16 +120,17 @@ pub(super) fn extract(module: &mut Module, owner: usize, tokens: &[Token<'_>], s
     // but do not infer columns across query blocks.
     // UPDATE, INSERT and DELETE can all be actions within a single MERGE.
     // Only another SELECT introduces a separate set of source aliases.
-    let mut statement = tokens
-        .iter()
-        .skip_while(|t| {
-            !matches!(
-                t.upper.as_str(),
-                "SELECT" | "UPDATE" | "INSERT" | "DELETE" | "MERGE"
-            )
-        })
-        .skip(1);
-    if tables.is_empty() || statement.any(|t| t.upper == "SELECT") {
+    let mut statements = tokens.iter().filter(|t| {
+        matches!(
+            t.upper.as_str(),
+            "SELECT" | "UPDATE" | "INSERT" | "DELETE" | "MERGE"
+        )
+    });
+    let merge_target = statements
+        .next()
+        .filter(|t| t.upper == "MERGE")
+        .and_then(|_| tables.first());
+    if tables.is_empty() || statements.any(|t| t.upper == "SELECT") {
         return;
     }
     let mut fields = false;
@@ -134,6 +156,10 @@ pub(super) fn extract(module: &mut Module, owner: usize, tokens: &[Token<'_>], s
                 continue;
             };
             format!("{}.{column}", table.name)
+        } else if let Some(table) = merge_target
+            && clause.is_write_target(tokens, i)
+        {
+            format!("{}.{}", table.name, t.text)
         } else if let [table] = tables.as_slice() {
             if scope.variable(&t.upper) || !column_position(tokens, i) {
                 continue;
