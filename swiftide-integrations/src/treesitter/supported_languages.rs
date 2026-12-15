@@ -68,6 +68,11 @@ pub enum SupportedLanguages {
     CSharp,
     #[serde(alias = "solidity")]
     Solidity,
+    /// COBOL programs and copybooks. The raw grammar expects fixed source columns.
+    /// Use [`CodeParser`](super::CodeParser) to handle free source and format directives.
+    #[cfg(feature = "tree-sitter-cobol")]
+    #[serde(alias = "cobol", alias = "COBOL")]
+    Cobol,
     #[serde(alias = "c")]
     C,
     #[serde(alias = "cpp", alias = "c++", alias = "C++", rename = "C++")]
@@ -136,6 +141,8 @@ impl SupportedLanguages {
             #[cfg(feature = "tree-sitter-c-sharp")]
             Self::CSharp => &queries::csharp::SUPPORT,
             Self::Solidity => &queries::solidity::SUPPORT,
+            #[cfg(feature = "tree-sitter-cobol")]
+            Self::Cobol => &super::cobol::Cobol,
             Self::C => &TreeSitter {
                 grammar: || tree_sitter_c::LANGUAGE.into(),
                 extensions: &["c", "h", "o"],

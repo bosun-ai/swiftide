@@ -127,7 +127,10 @@ impl ChunkerTransformer for ChunkCode {
             let mut node = template.clone();
             node.chunk = chunk.text;
             node.offset = chunk.offset;
-            node.metadata.extend(chunk.metadata);
+            if !chunk.metadata.is_empty() {
+                node.metadata.extend(chunk.metadata);
+                node.metadata.bind_to_text(&node.chunk);
+            }
             Ok(node)
         }))
     }

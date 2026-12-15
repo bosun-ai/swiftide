@@ -90,6 +90,8 @@ tree-sitter = [
   "swiftide-integrations/tree-sitter",
   "swiftide-indexing/tree-sitter",
 ]
+## COBOL programs and copybooks
+tree-sitter-cobol = ["tree-sitter", "swiftide-integrations/tree-sitter-cobol"]
 
 ## Oracle Forms XML exports, PLD libraries and FRM50 text object names
 tree-sitter-oracle-forms = ["tree-sitter", "swiftide-integrations/tree-sitter-oracle-forms"]

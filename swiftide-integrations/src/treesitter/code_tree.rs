@@ -29,9 +29,16 @@ impl CodeParser {
     }
 
     pub(super) fn annotate(&self, node: &mut TextNode) -> Result<()> {
-        if !self.support.has_symbols(node) {
-            let metadata = self.parse(&node.chunk)?.source.metadata()?;
-            node.metadata.extend(metadata);
+        if self.support.has_symbols(node) && node.metadata.matches_text(&node.chunk) {
+            return Ok(());
+        }
+        let metadata = self.parse(&node.chunk)?.source.metadata()?;
+        // A child can inherit names even when it contains no symbols of its own.
+        node.metadata.remove(NAME_DEFINITIONS);
+        node.metadata.remove(NAME_REFERENCES);
+        node.metadata.extend(metadata);
+        if self.support.has_symbols(node) {
+            node.metadata.bind_to_text(&node.chunk);
         }
         Ok(())
     }

@@ -1,4 +1,6 @@
 //! Chunking code with tree-sitter and various tools
+#[cfg(feature = "tree-sitter-cobol")]
+mod cobol;
 mod code_tree;
 #[cfg(feature = "tree-sitter-oracle-forms")]
 pub mod oracle_forms;

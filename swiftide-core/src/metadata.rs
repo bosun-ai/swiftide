@@ -34,6 +34,33 @@ impl std::fmt::Debug for Metadata {
 }
 
 impl Metadata {
+    const SOURCE_ID: &str = "_swiftide_source_id";
+
+    /// Associate derived metadata with its source text across pipeline stages.
+    /// The identifier survives serialization but is excluded from embeddings.
+    pub fn bind_to_text(&mut self, text: &str) {
+        self.insert(Self::SOURCE_ID, Self::text_id(text));
+    }
+
+    /// Check whether this metadata was computed for the given text.
+    pub fn matches_text(&self, text: &str) -> bool {
+        self.get(Self::SOURCE_ID)
+            .is_some_and(|id| id == &Self::text_id(text))
+    }
+
+    fn text_id(text: &str) -> String {
+        uuid::Uuid::new_v3(&uuid::Uuid::NAMESPACE_OID, text.as_bytes()).to_string()
+    }
+
+    pub(crate) fn embeddable(&self) -> impl Iterator<Item = (&String, &serde_json::Value)> {
+        self.iter().filter(|(key, _)| *key != Self::SOURCE_ID)
+    }
+
+    /// Remove a value that no longer applies to this node.
+    pub fn remove(&mut self, key: &str) -> Option<serde_json::Value> {
+        self.inner.remove(key)
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = (&String, &serde_json::Value)> {
         self.inner.iter()
     }
