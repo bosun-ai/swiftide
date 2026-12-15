@@ -128,3 +128,31 @@ fn only_unquoted_identifiers_fold_to_uppercase() {
         [r#""SCOTT"."My.Table".id"#]
     );
 }
+
+#[test]
+fn a_join_condition_returns_to_the_enclosing_source_list() {
+    let query = "SELECT c.id FROM a JOIN b ON a.id = NVL(b.id, b.alt), c";
+    assert_eq!(targets(query, Kind::Table), ["a", "b", "c"]);
+    assert_eq!(
+        targets(query, Kind::Column),
+        ["c.id", "a.id", "b.id", "b.alt"]
+    );
+}
+
+#[test]
+fn merge_actions_share_the_target_and_source_aliases() {
+    let merge = "MERGE INTO emp e USING dept d ON (e.id = d.id)
+        WHEN MATCHED THEN UPDATE SET e.sal = d.sal DELETE WHERE e.sal = 0
+        WHEN NOT MATCHED THEN INSERT (id, sal) VALUES (d.id, d.sal)";
+    assert_eq!(targets(merge, Kind::Table), ["emp", "dept"]);
+    assert_eq!(
+        targets(merge, Kind::Column),
+        [
+            "emp.id", "dept.id", "emp.sal", "dept.sal", "emp.sal", "dept.id", "dept.sal"
+        ]
+    );
+    let nested = "MERGE INTO emp e USING (SELECT e.id FROM dept e) d ON (e.id = d.id)
+        WHEN MATCHED THEN UPDATE SET e.sal = 1";
+    assert_eq!(targets(nested, Kind::Table), ["emp", "dept"]);
+    assert!(targets(nested, Kind::Column).is_empty());
+}
