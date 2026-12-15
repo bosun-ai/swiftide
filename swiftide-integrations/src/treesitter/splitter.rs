@@ -1,6 +1,7 @@
+use super::support::CodeChunk;
 use anyhow::{Context as _, Result};
 use std::ops::Range;
-use tree_sitter::{Node, Parser};
+use tree_sitter::{Node, Tree};
 
 use derive_builder::Builder;
 
@@ -181,17 +182,22 @@ impl CodeSplitter {
     ///
     /// Returns an error if the node cannot be found or fails to parse
     pub fn split(&self, code: &str) -> Result<Vec<String>> {
-        let mut parser = Parser::new();
-        parser.set_language(&self.language.into())?;
-        let tree = parser.parse(code, None).context("No nodes found")?;
+        self.language.support().split(code, self)
+    }
+
+    pub(super) fn chunks(&self, code: &str) -> Result<Vec<CodeChunk>> {
+        self.language.support().chunks(code, self)
+    }
+
+    pub(super) fn split_tree(&self, code: &str, tree: &Tree) -> Vec<String> {
         let root_node = tree.root_node();
 
         if root_node.has_error() {
             tracing::warn!("Syntax error parsing code: {code:?}");
-            return Ok(vec![code.to_string()]);
+            return vec![code.to_string()];
         }
 
-        Ok(self.chunk_node(root_node, code, 0, None))
+        self.chunk_node(root_node, code, 0, None)
     }
 
     /// Returns the maximum number of bytes allowed in a chunk.
@@ -199,7 +205,7 @@ impl CodeSplitter {
     /// # Returns
     ///
     /// * `usize` - The maximum number of bytes in a chunk.
-    fn max_bytes(&self) -> usize {
+    pub(super) fn max_bytes(&self) -> usize {
         match &self.chunk_size {
             ChunkSize::Bytes(size) => *size,
             ChunkSize::Range(range) => range.end,
@@ -211,7 +217,7 @@ impl CodeSplitter {
     /// # Returns
     ///
     /// * `usize` - The minimum number of bytes in a chunk.
-    fn min_bytes(&self) -> usize {
+    pub(super) fn min_bytes(&self) -> usize {
         if let ChunkSize::Range(range) = &self.chunk_size {
             range.start
         } else {

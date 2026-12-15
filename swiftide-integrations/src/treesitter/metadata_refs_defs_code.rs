@@ -76,22 +76,7 @@ impl Transformer for MetadataRefsDefsCode {
     /// Extracts references and definitions from code and
     /// adds them as metadata to the node if present
     async fn transform_node(&self, mut node: TextNode) -> Result<TextNode> {
-        let refs_defs = self
-            .code_parser
-            .parse(&node.chunk)?
-            .references_and_definitions()?;
-
-        if !refs_defs.references.is_empty() {
-            node.metadata
-                .insert(NAME_REFERENCES.to_string(), refs_defs.references.join(","));
-        }
-
-        if !refs_defs.definitions.is_empty() {
-            node.metadata.insert(
-                NAME_DEFINITIONS.to_string(),
-                refs_defs.definitions.join(","),
-            );
-        }
+        self.code_parser.annotate(&mut node)?;
         Ok(node)
     }
 }

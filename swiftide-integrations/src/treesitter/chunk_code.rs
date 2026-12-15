@@ -110,23 +110,26 @@ impl ChunkerTransformer for ChunkCode {
     /// - If the code splitting fails, an error is sent downstream.
     #[tracing::instrument(skip_all, name = "transformers.chunk_code")]
     async fn transform_node(&self, node: TextNode) -> IndexingStream<String> {
-        let split_result = self.chunker.split(&node.chunk);
+        let chunks = self
+            .chunker
+            .chunks(&node.chunk)
+            .with_context(|| format!("Failed to chunk {}", node.path.display()));
+        let chunks = match chunks {
+            Ok(chunks) => chunks,
+            Err(error) => return IndexingStream::iter([Err(error)]),
+        };
 
-        if let Ok(split) = split_result {
-            let mut offset = 0;
-
-            IndexingStream::iter(node.into_chunks(split).map(move |mut chunk| {
-                let chunk_size = chunk.chunk.len();
-                chunk.offset = offset;
-                offset += chunk_size;
-                Ok(chunk)
-            }))
-        } else {
-            // Send the error downstream
-            IndexingStream::iter(vec![Err(split_result
-                .with_context(|| format!("Failed to chunk {}", node.path.display()))
-                .unwrap_err())])
-        }
+        // Preserve the first ancestor without copying the document into each child.
+        let mut template = node;
+        template.parent_id = Some(template.parent_id.unwrap_or_else(|| template.id()));
+        template.chunk = String::new();
+        IndexingStream::iter(chunks.into_iter().map(move |chunk| {
+            let mut node = template.clone();
+            node.chunk = chunk.text;
+            node.offset = chunk.offset;
+            node.metadata.extend(chunk.metadata);
+            Ok(node)
+        }))
     }
 
     fn concurrency(&self) -> Option<usize> {
