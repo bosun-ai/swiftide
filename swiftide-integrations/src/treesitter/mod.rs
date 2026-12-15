@@ -1,5 +1,7 @@
 //! Chunking code with tree-sitter and various tools
 mod code_tree;
+#[cfg(feature = "tree-sitter-oracle-forms")]
+pub mod oracle_forms;
 mod outliner;
 mod queries;
 mod splitter;

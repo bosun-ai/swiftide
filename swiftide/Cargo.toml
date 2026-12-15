@@ -91,6 +91,9 @@ tree-sitter = [
   "swiftide-indexing/tree-sitter",
 ]
 
+## Oracle Forms XML exports, PLD libraries and FRM50 text object names
+tree-sitter-oracle-forms = ["tree-sitter", "swiftide-integrations/tree-sitter-oracle-forms"]
+
 ## Adds Perl to the tree-sitter languages
 tree-sitter-perl = ["tree-sitter", "swiftide-integrations/tree-sitter-perl"]
 

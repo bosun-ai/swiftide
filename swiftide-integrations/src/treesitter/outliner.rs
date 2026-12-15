@@ -1,6 +1,5 @@
-use super::syntax::{Omit, TreeSitter};
+use super::syntax::TreeSitter;
 use anyhow::{Context as _, Result};
-use tree_sitter::TreeCursor;
 
 use derive_builder::Builder;
 
@@ -99,43 +98,23 @@ impl TreeSitter {
         let mut cursor = root_node.walk();
         let mut summary = String::with_capacity(code.len());
         let mut last_end = 0;
-        Self::outline_node(omit, &mut cursor, code, &mut summary, &mut last_end);
-        Ok(summary)
-    }
-
-    fn outline_node(
-        omit: Omit,
-        cursor: &mut TreeCursor,
-        source: &str,
-        summary: &mut String,
-        last_end: &mut usize,
-    ) {
-        let node = cursor.node();
-        // If the node is not needed in the summary, skip it and go to the next sibling
-        if omit(node, source) {
-            summary.push_str(&source[*last_end..node.start_byte()]);
-            *last_end = node.end_byte();
-            if cursor.goto_next_sibling() {
-                Self::outline_node(omit, cursor, source, summary, last_end);
+        // A wide document can have thousands of siblings. Keep the traversal
+        // state in the cursor so the call stack stays constant.
+        loop {
+            let node = cursor.node();
+            if omit(node, code) {
+                summary.push_str(&code[last_end..node.start_byte()]);
+            } else if cursor.goto_first_child() {
+                continue;
+            } else {
+                summary.push_str(&code[last_end..node.end_byte()]);
             }
-            return;
-        }
-
-        let mut next_cursor = cursor.clone();
-
-        // If the node is a non-leaf, recursively outline its children
-        if next_cursor.goto_first_child() {
-            Self::outline_node(omit, &mut next_cursor, source, summary, last_end);
-        // If the node is a leaf, add the text to the summary
-        } else {
-            summary.push_str(&source[*last_end..node.end_byte()]);
-            *last_end = node.end_byte();
-        }
-
-        if cursor.goto_next_sibling() {
-            Self::outline_node(omit, cursor, source, summary, last_end);
-        } else {
-            // Done with this node
+            last_end = node.end_byte();
+            while !cursor.goto_next_sibling() {
+                if !cursor.goto_parent() {
+                    return Ok(summary);
+                }
+            }
         }
     }
 }

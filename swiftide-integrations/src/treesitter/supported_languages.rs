@@ -84,6 +84,17 @@ pub enum SupportedLanguages {
     Delphi,
     #[serde(alias = "elixir")]
     Elixir,
+    /// Oracle Forms XML, PLD library source and FRM50 text object names.
+    /// The raw Tree-sitter grammar handles XML. Use [`CodeParser`](super::CodeParser) for text
+    /// exports.
+    #[cfg(feature = "tree-sitter-oracle-forms")]
+    #[serde(rename = "oracle-forms", alias = "OracleForms", alias = "oracleforms")]
+    #[strum(
+        serialize = "oracle-forms",
+        serialize = "OracleForms",
+        to_string = "oracle-forms"
+    )]
+    OracleForms,
     #[serde(alias = "html", alias = "Html")]
     HTML,
     #[serde(alias = "php", alias = "PHP", alias = "Php")]
@@ -145,6 +156,8 @@ impl SupportedLanguages {
                 queries: None,
                 omit: None,
             },
+            #[cfg(feature = "tree-sitter-oracle-forms")]
+            Self::OracleForms => &super::oracle_forms::OracleForms,
             Self::HTML => &TreeSitter {
                 grammar: || tree_sitter_html::LANGUAGE.into(),
                 extensions: &["html", "htm", "xhtml"],
