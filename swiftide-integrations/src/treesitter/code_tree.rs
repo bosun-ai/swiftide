@@ -1,57 +1,45 @@
-//! Code parsing
-//!
-//! Extracts typed semantics from code.
-#![allow(dead_code)]
-use itertools::Itertools;
-use tree_sitter::{Parser, Query, QueryCursor, StreamingIterator as _, Tree};
+//! Language-independent code parsing and symbol extraction.
+use anyhow::Result;
+use swiftide_core::indexing::{Metadata, TextNode};
 
-use anyhow::{Context as _, Result};
-use std::collections::HashSet;
-
-use crate::treesitter::queries::{
-    csharp, go, java, javascript, python, ruby, rust, solidity, typescript,
+use super::{
+    SupportedLanguages,
+    metadata_refs_defs_code::{NAME_DEFINITIONS, NAME_REFERENCES},
+    support::{LanguageSupport, ParsedSource},
 };
-
-use super::SupportedLanguages;
 
 #[derive(Debug)]
 pub struct CodeParser {
-    language: SupportedLanguages,
+    support: &'static dyn LanguageSupport,
 }
 
 impl CodeParser {
     pub fn from_language(language: SupportedLanguages) -> Self {
-        Self { language }
+        Self {
+            support: language.support(),
+        }
     }
 
-    /// Parses code and returns a `CodeTree`
-    ///
-    /// Tree-sitter is pretty lenient and will parse invalid code. I.e. if the code is invalid,
-    /// queries might fail and return no results.
-    ///
-    /// This is good as it makes this safe to use for chunked code as well.
+    /// Parses source using the selected language.
     ///
     /// # Errors
-    ///
-    /// Errors if the language is not support or if the tree cannot be parsed
+    /// Returns an error if the parser cannot be initialized or cannot read the source.
     pub fn parse<'a>(&self, code: &'a str) -> Result<CodeTree<'a>> {
-        let mut parser = Parser::new();
-        parser.set_language(&self.language.into())?;
-        let ts_tree = parser.parse(code, None).context("No nodes found")?;
+        self.support.parse(code)
+    }
 
-        Ok(CodeTree {
-            ts_tree,
-            code,
-            language: self.language,
-        })
+    pub(super) fn annotate(&self, node: &mut TextNode) -> Result<()> {
+        if !self.support.has_symbols(node) {
+            let metadata = self.parse(&node.chunk)?.source.metadata()?;
+            node.metadata.extend(metadata);
+        }
+        Ok(())
     }
 }
 
-/// A code tree is a queryable representation of code
+/// A queryable representation of source code.
 pub struct CodeTree<'a> {
-    ts_tree: Tree,
-    code: &'a str,
-    language: SupportedLanguages,
+    source: Box<dyn ParsedSource + 'a>,
 }
 
 pub struct ReferencesAndDefinitions {
@@ -59,75 +47,32 @@ pub struct ReferencesAndDefinitions {
     pub definitions: Vec<String>,
 }
 
-impl CodeTree<'_> {
-    /// Queries for references and definitions in the code. It returns a unique list of non-local
-    /// references, and local definitions.
-    ///
-    /// # Errors
-    ///
-    /// Errors if the query is invalid or fails
-    pub fn references_and_definitions(&self) -> Result<ReferencesAndDefinitions> {
-        let (defs, refs) = ts_queries_for_language(self.language);
-
-        let defs_query = Query::new(&self.language.into(), defs)?;
-        let refs_query = Query::new(&self.language.into(), refs)?;
-
-        let defs = self.ts_query_for_matches(&defs_query)?;
-        let refs = self.ts_query_for_matches(&refs_query)?;
-
-        Ok(ReferencesAndDefinitions {
-            // Remove any self references
-            references: refs
-                .into_iter()
-                .filter(|r| !defs.contains(r))
-                .sorted()
-                .collect(),
-            definitions: defs.into_iter().sorted().collect(),
-        })
-    }
-
-    /// Given a `tree-sitter` query, searches the code and returns a list of matching symbols
-    fn ts_query_for_matches(&self, query: &Query) -> Result<HashSet<String>> {
-        let mut cursor = QueryCursor::new();
-
-        cursor
-            .matches(query, self.ts_tree.root_node(), self.code.as_bytes())
-            .map_deref(|m| {
-                m.captures
-                    .iter()
-                    .map(|c| {
-                        Ok(c.node
-                            .utf8_text(self.code.as_bytes())
-                            .context("Failed to parse node")?
-                            .to_string())
-                    })
-                    .collect::<Result<Vec<_>>>()
-                    .map(|s| s.join(""))
-            })
-            .collect::<Result<HashSet<_>>>()
+impl ReferencesAndDefinitions {
+    pub(super) fn write_to(&self, metadata: &mut Metadata) {
+        for (key, values) in [
+            (NAME_REFERENCES, &self.references),
+            (NAME_DEFINITIONS, &self.definitions),
+        ] {
+            if !values.is_empty() {
+                metadata.insert(key, values.join(","));
+            }
+        }
     }
 }
 
-fn ts_queries_for_language(language: SupportedLanguages) -> (&'static str, &'static str) {
-    use SupportedLanguages::{
-        C, CSharp, Cpp, Elixir, Go, HTML, Java, Javascript, PHP, Python, Ruby, Rust, Solidity,
-        Typescript,
-    };
+impl<'a> CodeTree<'a> {
+    pub(super) fn new(source: impl ParsedSource + 'a) -> Self {
+        Self {
+            source: Box::new(source),
+        }
+    }
 
-    match language {
-        Rust => (rust::DEFS, rust::REFS),
-        Python => (python::DEFS, python::REFS),
-        // The univocal proof that TS is just a linter
-        Typescript => (typescript::DEFS, typescript::REFS),
-        Javascript => (javascript::DEFS, javascript::REFS),
-        Ruby => (ruby::DEFS, ruby::REFS),
-        Java => (java::DEFS, java::REFS),
-        Go => (go::DEFS, go::REFS),
-        CSharp => (csharp::DEFS, csharp::REFS),
-        Solidity => (solidity::DEFS, solidity::REFS),
-        C | Cpp | Elixir | PHP | HTML => unimplemented!(),
-        #[cfg(feature = "tree-sitter-perl")]
-        SupportedLanguages::Perl => unimplemented!(),
+    /// Returns unique references and definitions according to the language's scoping rules.
+    ///
+    /// # Errors
+    /// Returns an error if symbol extraction is unavailable or a query fails.
+    pub fn references_and_definitions(&self) -> Result<ReferencesAndDefinitions> {
+        self.source.symbols()
     }
 }
 

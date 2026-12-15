@@ -3,7 +3,9 @@ mod code_tree;
 mod outliner;
 mod queries;
 mod splitter;
+mod support;
 mod supported_languages;
+mod syntax;
 
 pub use code_tree::{CodeParser, CodeTree, ReferencesAndDefinitions};
 pub use outliner::{CodeOutliner, CodeOutlinerBuilder};

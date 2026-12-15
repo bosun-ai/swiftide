@@ -1,5 +1,6 @@
+use super::syntax::{Omit, TreeSitter};
 use anyhow::{Context as _, Result};
-use tree_sitter::{Node, Parser, TreeCursor};
+use tree_sitter::TreeCursor;
 
 use derive_builder::Builder;
 
@@ -81,9 +82,14 @@ impl CodeOutliner {
     /// # Errors
     /// * If the code could not be parsed, an error is returned.
     pub fn outline(&self, code: &str) -> Result<String> {
-        let mut parser = Parser::new();
-        parser.set_language(&self.language.into())?;
-        let tree = parser.parse(code, None).context("No nodes found")?;
+        self.language.support().outline(code)
+    }
+}
+
+impl TreeSitter {
+    pub(super) fn outline(&self, code: &str) -> Result<String> {
+        let omit = self.omit.context("No outline rules for this language")?;
+        let tree = self.tree(code)?;
         let root_node = tree.root_node();
 
         if root_node.has_error() {
@@ -93,59 +99,12 @@ impl CodeOutliner {
         let mut cursor = root_node.walk();
         let mut summary = String::with_capacity(code.len());
         let mut last_end = 0;
-        self.outline_node(&mut cursor, code, &mut summary, &mut last_end);
+        Self::outline_node(omit, &mut cursor, code, &mut summary, &mut last_end);
         Ok(summary)
     }
 
-    fn is_unneeded_node(&self, node: Node) -> bool {
-        match self.language {
-            SupportedLanguages::Rust | SupportedLanguages::Java | SupportedLanguages::CSharp => {
-                matches!(node.kind(), "block")
-            }
-            SupportedLanguages::Typescript | SupportedLanguages::Javascript => {
-                matches!(node.kind(), "statement_block")
-            }
-            SupportedLanguages::Python => match node.kind() {
-                "block" => {
-                    let parent = node.parent().expect("Python block node has no parent");
-                    parent.kind() == "function_definition"
-                }
-                _ => false,
-            },
-            SupportedLanguages::Ruby => match node.kind() {
-                "body_statement" => {
-                    let parent = node
-                        .parent()
-                        .expect("Ruby body_statement node has no parent");
-                    parent.kind() == "method"
-                }
-                _ => false,
-            },
-            SupportedLanguages::Go => unimplemented!(),
-            SupportedLanguages::Solidity => unimplemented!(),
-            SupportedLanguages::C => unimplemented!(),
-            SupportedLanguages::Cpp => unimplemented!(),
-            SupportedLanguages::Elixir => unimplemented!(),
-            SupportedLanguages::HTML => unimplemented!(),
-            SupportedLanguages::PHP => unimplemented!(),
-            #[cfg(feature = "tree-sitter-perl")]
-            SupportedLanguages::Perl => unimplemented!(),
-        }
-    }
-
-    /// outlines a syntax node
-    ///
-    /// # Arguments
-    ///
-    /// * `node` - The syntax node to be chunked.
-    /// * `source` - The source code as a string.
-    /// * `last_end` - The end byte of the last chunk.
-    ///
-    /// # Returns
-    ///
-    /// * `String` - A summary of the syntax node.
     fn outline_node(
-        &self,
+        omit: Omit,
         cursor: &mut TreeCursor,
         source: &str,
         summary: &mut String,
@@ -153,11 +112,11 @@ impl CodeOutliner {
     ) {
         let node = cursor.node();
         // If the node is not needed in the summary, skip it and go to the next sibling
-        if self.is_unneeded_node(node) {
+        if omit(node, source) {
             summary.push_str(&source[*last_end..node.start_byte()]);
             *last_end = node.end_byte();
             if cursor.goto_next_sibling() {
-                self.outline_node(cursor, source, summary, last_end);
+                Self::outline_node(omit, cursor, source, summary, last_end);
             }
             return;
         }
@@ -166,7 +125,7 @@ impl CodeOutliner {
 
         // If the node is a non-leaf, recursively outline its children
         if next_cursor.goto_first_child() {
-            self.outline_node(&mut next_cursor, source, summary, last_end);
+            Self::outline_node(omit, &mut next_cursor, source, summary, last_end);
         // If the node is a leaf, add the text to the summary
         } else {
             summary.push_str(&source[*last_end..node.end_byte()]);
@@ -174,7 +133,7 @@ impl CodeOutliner {
         }
 
         if cursor.goto_next_sibling() {
-            self.outline_node(cursor, source, summary, last_end);
+            Self::outline_node(omit, cursor, source, summary, last_end);
         } else {
             // Done with this node
         }
