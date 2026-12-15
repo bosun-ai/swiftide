@@ -2,6 +2,49 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.35.0](https://github.com/bosun-ai/swiftide/compare/v0.34.1...v0.35.0) - 2026-12-15
+
+### New features
+
+- [2396129](https://github.com/bosun-ai/swiftide/commit/23961296e8c19a3a577a64822b73608d28931e54) *(integrations)*  Add opt-in COBOL program and copybook support ([#1282](https://github.com/bosun-ai/swiftide/pull/1282))
+
+- [7f62374](https://github.com/bosun-ai/swiftide/commit/7f62374e1390b5de54eda02bdd53b78490a351e1) *(integrations)*  Index Oracle Forms XML and text exports behind a feature flag ([#1281](https://github.com/bosun-ai/swiftide/pull/1281))
+
+- [c33cb60](https://github.com/bosun-ai/swiftide/commit/c33cb60610ab8be3fd64281619b2c03f67ef93ee) *(integrations)*  Add opt-in Delphi parsing and code metadata ([#1280](https://github.com/bosun-ai/swiftide/pull/1280))
+
+- [99c3876](https://github.com/bosun-ai/swiftide/commit/99c3876dcd2b404651b1b6a62d8e02ffb4a09a73) *(integrations)*  [**breaking**] Gate C# parsing behind tree-sitter-c-sharp ([#1279](https://github.com/bosun-ai/swiftide/pull/1279))
+
+**BREAKING CHANGE**: C# users who enable tree-sitter must also enable tree-sitter-c-sharp. The all feature still includes C#.
+
+- [f3720a3](https://github.com/bosun-ai/swiftide/commit/f3720a3cba1f3c28b0a7882ec535f25197d253f1) *(openai)*  [**breaking**] Report prompt cache writes ([#1263](https://github.com/bosun-ai/swiftide/pull/1263))
+
+**BREAKING CHANGE**: report prompt cache writes ([#1263](https://github.com/bosun-ai/swiftide/pull/1263))
+
+### Bug fixes
+
+- [11590a2](https://github.com/bosun-ai/swiftide/commit/11590a22e98e05d6a34687b51ecdb86b274a5a4f) *(agents)*  Ensure agents always have the correct stop state on error ([#1272](https://github.com/bosun-ai/swiftide/pull/1272))
+
+- [ae391f6](https://github.com/bosun-ai/swiftide/commit/ae391f689eb1a529f63402eed38e5f8999b6be57) *(anthropic)*  Send an empty object as the input of a tool call without arguments ([#1270](https://github.com/bosun-ai/swiftide/pull/1270))
+
+- [e488b9a](https://github.com/bosun-ai/swiftide/commit/e488b9a395ab5cb8a9840e514189876f79608121) *(integrations)*  Read the first text block in Anthropic prompt responses ([#1275](https://github.com/bosun-ai/swiftide/pull/1275))
+
+- [163a324](https://github.com/bosun-ai/swiftide/commit/163a32400fc850339dd51e7c6a2720c84c25dbcf) *(integrations)*  Report Bedrock prompt cache writes separately from cache reads ([#1271](https://github.com/bosun-ai/swiftide/pull/1271))
+
+- [278174c](https://github.com/bosun-ai/swiftide/commit/278174c82c086875ba8b184fc5ccae14ff8bbe6b) *(ollama)*  Read OLLAMA_API_KEY and send Authorization header ([#1269](https://github.com/bosun-ai/swiftide/pull/1269))
+
+- [26050bd](https://github.com/bosun-ai/swiftide/commit/26050bd8e17ab996410efdce26181f82f1c69234) *(openai)*  Forward extra_body in SimplePrompt and StructuredPrompt ([#1268](https://github.com/bosun-ai/swiftide/pull/1268))
+
+### Miscellaneous
+
+- [b0e370a](https://github.com/bosun-ai/swiftide/commit/b0e370a780f394538664727a1c7c091e0409f221) *(integrations)*  Route code operations through language support ([#1283](https://github.com/bosun-ai/swiftide/pull/1283))
+
+- [0000000](https://github.com/bosun-ai/swiftide/commit/0000000)  Update Cargo.toml dependencies
+
+
+**Full Changelog**: https://github.com/bosun-ai/swiftide/compare/0.34.1...0.35.0
+
+
+
 ## [0.34.1](https://github.com/bosun-ai/swiftide/compare/v0.34.0...v0.34.1) - 2026-12-01
 
 ### New features
