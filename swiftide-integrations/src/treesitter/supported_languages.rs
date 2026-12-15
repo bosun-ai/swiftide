@@ -56,6 +56,7 @@ pub enum SupportedLanguages {
     Java,
     #[serde(alias = "go")]
     Go,
+    #[cfg(feature = "tree-sitter-c-sharp")]
     #[serde(rename = "c-sharp", alias = "csharp", alias = "c#", alias = "C#")]
     #[strum(
         serialize = "csharp",
@@ -117,6 +118,7 @@ impl SupportedLanguages {
             Self::Ruby => &queries::ruby::SUPPORT,
             Self::Java => &queries::java::SUPPORT,
             Self::Go => &queries::go::SUPPORT,
+            #[cfg(feature = "tree-sitter-c-sharp")]
             Self::CSharp => &queries::csharp::SUPPORT,
             Self::Solidity => &queries::solidity::SUPPORT,
             Self::C => &TreeSitter {
@@ -186,10 +188,6 @@ mod test {
             SupportedLanguages::from_str("java"),
             Ok(SupportedLanguages::Java)
         );
-        assert_eq!(
-            SupportedLanguages::from_str("c-sharp"),
-            Ok(SupportedLanguages::CSharp)
-        );
     }
 
     /// Tests the case-insensitive string conversion for `SupportedLanguages` with different casing.
@@ -207,10 +205,6 @@ mod test {
         assert_eq!(
             SupportedLanguages::from_str("Java"),
             Ok(SupportedLanguages::Java)
-        );
-        assert_eq!(
-            SupportedLanguages::from_str("C-Sharp"),
-            Ok(SupportedLanguages::CSharp)
         );
         assert_eq!(
             SupportedLanguages::from_str("C++"),
@@ -247,6 +241,20 @@ mod test {
             .parse("package Foo;\nsub bar { return 1 }\n1;\n", None)
             .expect("Perl source parses");
         assert!(!tree.root_node().has_error());
+    }
+
+    #[test]
+    fn c_sharp_aliases_require_the_grammar() {
+        for name in ["C-Sharp", "csharp", "C#", "c#"] {
+            let language = name.parse::<SupportedLanguages>();
+            #[cfg(feature = "tree-sitter-c-sharp")]
+            {
+                assert_eq!(language, Ok(SupportedLanguages::CSharp));
+                assert_eq!(SupportedLanguages::CSharp.file_extensions(), ["cs", "csx"]);
+            }
+            #[cfg(not(feature = "tree-sitter-c-sharp"))]
+            assert!(language.is_err());
+        }
     }
 
     #[test]

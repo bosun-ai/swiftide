@@ -156,6 +156,7 @@ mod tests {
         assert_eq!(result.definitions, vec!["A", "hello_world"]);
     }
 
+    #[cfg(feature = "tree-sitter-c-sharp")]
     #[test]
     fn test_parsing_on_c_sharp() {
         let parser = CodeParser::from_language(SupportedLanguages::CSharp);
@@ -174,6 +175,29 @@ mod tests {
 
         assert_eq!(result.references, vec!["WriteLine"]);
         assert_eq!(result.definitions, vec!["Greeter", "SayHello"]);
+    }
+
+    #[cfg(feature = "tree-sitter-c-sharp")]
+    #[test]
+    fn c_sharp_finds_file_scoped_types_and_calls_without_receivers() {
+        let parser = CodeParser::from_language(SupportedLanguages::CSharp);
+        let source = "namespace Shop.Orders;
+            public record Item(string Id);
+            public class Cart {
+                public int Count { get; set; }
+                public Cart() { Validate(); logger?.Log(); items?.Map<Item>(); }
+                public void Save() => Submit<Item>();
+            }";
+        let symbols = parser
+            .parse(source)
+            .unwrap()
+            .references_and_definitions()
+            .unwrap();
+        assert_eq!(
+            symbols.definitions,
+            ["Cart", "Count", "Item", "Save", "Shop.Orders"]
+        );
+        assert_eq!(symbols.references, ["Log", "Map", "Submit", "Validate"]);
     }
 
     #[test]

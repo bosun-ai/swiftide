@@ -481,6 +481,7 @@ pub mod solidity {
     ";
 }
 // https://github.com/tree-sitter/tree-sitter-c-sharp/blob/master/queries/tags.scm
+#[cfg(feature = "tree-sitter-c-sharp")]
 pub mod csharp {
     use crate::treesitter::syntax::{Queries, TreeSitter};
 
@@ -488,7 +489,7 @@ pub mod csharp {
         grammar: || tree_sitter_c_sharp::LANGUAGE.into(),
         extensions: &["cs", "csx"],
         queries: Some(Queries::new(DEFS, REFS)),
-        omit: Some(|node, _| node.kind() == "block"),
+        omit: Some(|node, _| matches!(node.kind(), "block" | "arrow_expression_clause")),
     };
 
     pub const DEFS: &str = r"
@@ -501,8 +502,14 @@ pub mod csharp {
         (method_declaration
             name: (identifier) @name)
 
-        (namespace_declaration
-            name: (identifier) @name)
+        (namespace_declaration name: (_) @name)
+        (file_scoped_namespace_declaration name: (_) @name)
+        (record_declaration name: (identifier) @name)
+        (struct_declaration name: (identifier) @name)
+        (enum_declaration name: (identifier) @name)
+        (constructor_declaration name: (identifier) @name)
+        (property_declaration name: (identifier) @name)
+        (local_function_statement name: (identifier) @name)
     ";
 
     pub const REFS: &str = r"
@@ -525,7 +532,18 @@ pub mod csharp {
             type: (identifier) @name)
 
         (invocation_expression
-            function: (member_access_expression
-                name: (identifier) @name))
+            function: [
+                (identifier) @name
+                (generic_name (identifier) @name)
+                (conditional_access_expression
+                    (member_binding_expression name: [
+                        (identifier) @name
+                        (generic_name (identifier) @name)
+                    ]))
+                (member_access_expression name: [
+                    (identifier) @name
+                    (generic_name (identifier) @name)
+                ])
+            ])
     ";
 }

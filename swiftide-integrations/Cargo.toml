@@ -190,6 +190,7 @@ pgvector = ["dep:sqlx", "dep:pgvector"]
 # when both ring and aws-lc-rs are compiled in. Before connecting over `rediss://`, Swiftide
 # installs aws-lc-rs as the process-wide provider if the application has not installed one.
 redis = ["dep:redis", "dep:rustls"]
+tree-sitter-c-sharp = ["tree-sitter", "dep:tree-sitter-c-sharp"]
 # Tree-sitter for code operations and chunking
 tree-sitter = [
   "dep:tree-sitter",
@@ -203,7 +204,6 @@ tree-sitter = [
   "dep:tree-sitter-solidity",
   "dep:tree-sitter-c",
   "dep:tree-sitter-cpp",
-  "dep:tree-sitter-c-sharp",
   "dep:tree-sitter-elixir",
   "dep:tree-sitter-html",
   "dep:tree-sitter-php",
