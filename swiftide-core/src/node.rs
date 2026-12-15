@@ -251,7 +251,7 @@ impl Node<String> {
 
         if self.embed_mode == EmbedMode::PerField || self.embed_mode == EmbedMode::Both {
             embeddables.push((EmbeddedField::Chunk, self.chunk.clone()));
-            for (name, value) in &self.metadata {
+            for (name, value) in self.metadata.embeddable() {
                 let value = value
                     .as_str()
                     .map_or_else(|| value.to_string(), ToString::to_string);
@@ -274,7 +274,7 @@ impl Node<String> {
         // Metadata formatted by newlines joined with the chunk
         let metadata = self
             .metadata
-            .iter()
+            .embeddable()
             .map(|(k, v)| {
                 let v = v
                     .as_str()
@@ -358,6 +358,20 @@ impl Into<String> for EmbeddedField {
 mod tests {
     use super::*;
     use test_case::test_case;
+
+    #[test]
+    fn text_identity_survives_storage_without_changing_embedding_inputs() {
+        let mut node = TextNode::new("source text");
+        node.embed_mode = EmbedMode::Both;
+        node.metadata.insert("project", "Shop");
+        let inputs = node.as_embeddables();
+        node.metadata.bind_to_text(&node.chunk);
+        let encoded = serde_json::to_vec(&node).unwrap();
+        let restored: TextNode = serde_json::from_slice(&encoded).unwrap();
+        assert_eq!(restored.as_embeddables(), inputs);
+        assert!(restored.metadata.matches_text(&restored.chunk));
+        assert!(!restored.metadata.matches_text("different text"));
+    }
 
     #[test_case(&EmbeddedField::Combined, ["Combined", "Combined_sparse"])]
     #[test_case(&EmbeddedField::Chunk, ["Chunk", "Chunk_sparse"])]
