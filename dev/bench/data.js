@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796829779197,
+  "lastUpdate": 1797334551374,
   "repoUrl": "https://github.com/bosun-ai/swiftide",
   "entries": {
     "Rust Benchmark": [
@@ -39935,6 +39935,114 @@ window.BENCHMARK_DATA = {
             "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
             "value": 2141294,
             "range": "± 13132",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "timonv@gmail.com",
+            "name": "Timon Vonk",
+            "username": "timonv"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "b0e370a780f394538664727a1c7c091e0409f221",
+          "message": "refactor(integrations): route code operations through language support (#1283)\n\nSome languages need the whole file to interpret a chunk. A Forms trigger\nneeds its enclosing block and item, for example. This lets a language\nsupply that context through the existing parsing, outlining, splitting\nand indexing APIs.\n\n- Register a language once with its grammar, extensions, queries and\noutline rules.\n- Reuse the Tree-sitter implementation by default. Languages can\noverride individual operations and attach symbols and source offsets\nwhen splitting a document.\n- Return an error for unsupported symbol queries and outlines. Parsing\nand splitting still work for grammars without queries.\n\nThis is the shared change for #1279, #1280, #1281 and #1282. Merge it\nfirst.\n\nEach splitter returns byte ranges in the original file. When JavaScript\nrepeats a line that also appears inside an omitted comment, the indexer\nnow reports the line at byte 37. Searching for the text had selected\nbyte 2 inside the comment.\n\n## Verification\n\nAdded tests for grammars without queries, querying after dropping the\nparser and offsets when the splitter skips a short prefix. Ran the\nintegration suite, formatting, spelling and workspace Clippy with all\nfeatures and targets.\n\nMerged the four language branches in a local worktree without conflicts.\nAll 200 integration crate tests and doctests passed together. Compared\noutput on ten Summit exports with the previous Forms implementation. All\nten matched byte for byte, including the locations of definitions and\nreferences.\n\n## Interaction with #1278\n\nBoth PRs change the recursive splitter. I tested a local merge by\nkeeping the range traversal here and splitting oversized leaves at UTF-8\nboundaries as in #1278. All 205 tests passed together. The combined\nsplitter preserved the contents of 165 C# files and 122 Delphi files,\nignoring trailing whitespace.\n\n<!-- This is an auto-generated comment: release notes by coderabbit.ai\n-->\n<!-- coderabbit-ai-generated:v1 -->\n\n## Summary by CodeRabbit\n\n* **Improvements**\n* Code chunks retain their original source positions and metadata,\nmaking them easier to trace back to the source.\n* Parsing, outlining, and symbol extraction use language-specific\nsupport across supported languages.\n* Code with syntax errors can be returned as a single chunk when split.\n<!-- end of auto-generated comment: release notes by coderabbit.ai -->",
+          "timestamp": "2026-12-15T12:26:43+01:00",
+          "tree_id": "e46a16dd531ee09c71ee21c5d632d6f0e6009a30",
+          "url": "https://github.com/bosun-ai/swiftide/commit/b0e370a780f394538664727a1c7c091e0409f221"
+        },
+        "date": 1797334549249,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "load_1",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "load_10",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "run_local_pipeline",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redis",
+            "value": 461810,
+            "range": "± 71731",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redb",
+            "value": 138728,
+            "range": "± 1897",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/8",
+            "value": 1397,
+            "range": "± 1560",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/32",
+            "value": 5236,
+            "range": "± 5238",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/128",
+            "value": 20357,
+            "range": "± 19607",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/2",
+            "value": 4139147,
+            "range": "± 12859",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/2",
+            "value": 2072704,
+            "range": "± 10074",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/8",
+            "value": 16546820,
+            "range": "± 62718",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/8",
+            "value": 2080560,
+            "range": "± 4417",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/32",
+            "value": 66276185,
+            "range": "± 234301",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
+            "value": 2092626,
+            "range": "± 3618",
             "unit": "ns/iter"
           }
         ]
