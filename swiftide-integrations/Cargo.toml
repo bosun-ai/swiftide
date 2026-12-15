@@ -84,6 +84,8 @@ tree-sitter-cpp = { workspace = true, optional = true }
 tree-sitter-c-sharp = { workspace = true, optional = true }
 tree-sitter-delphi = { version = "0.2", default-features = false, optional = true }
 tree-sitter-elixir = { workspace = true, optional = true }
+tree-sitter-xml = { version = "0.7", default-features = false, optional = true }
+quick-xml = { version = "0.41", default-features = false, optional = true }
 tree-sitter-html = { workspace = true, optional = true }
 tree-sitter-php = { workspace = true, optional = true }
 ts-parser-perl = { workspace = true, optional = true }
@@ -193,6 +195,7 @@ pgvector = ["dep:sqlx", "dep:pgvector"]
 redis = ["dep:redis", "dep:rustls"]
 tree-sitter-c-sharp = ["tree-sitter", "dep:tree-sitter-c-sharp"]
 # Tree-sitter for code operations and chunking
+tree-sitter-oracle-forms = ["tree-sitter", "dep:tree-sitter-xml", "dep:quick-xml"]
 tree-sitter = [
   "dep:tree-sitter",
   "dep:tree-sitter-rust",
