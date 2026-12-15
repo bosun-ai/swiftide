@@ -1,6 +1,7 @@
 use super::support::CodeChunk;
 use anyhow::{Context as _, Result};
 use std::ops::Range;
+use swiftide_core::indexing::Metadata;
 use tree_sitter::{Node, Tree};
 
 use derive_builder::Builder;
@@ -103,68 +104,37 @@ impl CodeSplitter {
         CodeSplitterBuilder::default()
     }
 
-    /// Recursively chunks a syntax node into smaller pieces based on the chunk size.
-    ///
-    /// # Arguments
-    ///
-    /// * `node` - The syntax node to be chunked.
-    /// * `source` - The source code as a string.
-    /// * `last_end` - The end byte of the last chunk.
-    ///
-    /// # Returns
-    ///
-    /// * `Vec<String>` - A vector of code chunks as strings.
+    /// Keep a single unfinished range while descending into large syntax nodes.
+    /// Skipping a node must never join text from opposite sides of the gap.
     fn chunk_node(
         &self,
-        node: Node,
-        source: &str,
-        mut last_end: usize,
-        current_chunk: Option<String>,
-    ) -> Vec<String> {
-        let mut new_chunks: Vec<String> = Vec::new();
-        let mut current_chunk = current_chunk.unwrap_or_default();
-
+        node: Node<'_>,
+        current: &mut Range<usize>,
+        chunks: &mut Vec<Range<usize>>,
+    ) {
         for child in node.children(&mut node.walk()) {
-            debug_assert!(
-                current_chunk.len() <= self.max_bytes(),
-                "Chunk too big: {} > {}",
-                current_chunk.len(),
-                self.max_bytes()
-            );
-
-            // if the next child will make the chunk too big then there are two options:
-            // 1. if the next child is too big to fit in a whole chunk, then recursively chunk it
-            //    one level down
-            // 2. if the next child is small enough to fit in a chunk, then add the current chunk to
-            //    the list and start a new chunk
-
-            let next_child_size = child.end_byte() - last_end;
-            if current_chunk.len() + next_child_size >= self.max_bytes() {
-                if next_child_size > self.max_bytes() {
-                    let mut sub_chunks =
-                        self.chunk_node(child, source, last_end, Some(current_chunk));
-                    current_chunk = sub_chunks.pop().unwrap_or_default();
-                    new_chunks.extend(sub_chunks);
+            let end = child.end_byte();
+            if end - current.end > self.max_bytes() {
+                if child.child_count() == 0 {
+                    self.finish_chunk(current, chunks);
+                    *current = end..end;
                 } else {
-                    // NOTE: if the current chunk was smaller than then the min_bytes, then it is
-                    // discarded here
-                    if !current_chunk.is_empty() && current_chunk.len() > self.min_bytes() {
-                        new_chunks.push(current_chunk);
-                    }
-                    current_chunk = source[last_end..child.end_byte()].to_string();
+                    self.chunk_node(child, current, chunks);
                 }
             } else {
-                current_chunk += &source[last_end..child.end_byte()];
+                if end - current.start >= self.max_bytes() {
+                    self.finish_chunk(current, chunks);
+                }
+                current.end = end;
             }
-
-            last_end = child.end_byte();
         }
+    }
 
-        if !current_chunk.is_empty() && current_chunk.len() > self.min_bytes() {
-            new_chunks.push(current_chunk);
+    fn finish_chunk(&self, current: &mut Range<usize>, chunks: &mut Vec<Range<usize>>) {
+        if current.len() > self.min_bytes() {
+            chunks.push(current.clone());
         }
-
-        new_chunks
+        current.start = current.end;
     }
 
     /// Splits the given code into chunks based on the chunk size.
@@ -182,22 +152,42 @@ impl CodeSplitter {
     ///
     /// Returns an error if the node cannot be found or fails to parse
     pub fn split(&self, code: &str) -> Result<Vec<String>> {
-        self.language.support().split(code, self)
+        Ok(self
+            .language
+            .support()
+            .split_ranges(code, self)?
+            .into_iter()
+            .map(|range| code[range].to_owned())
+            .collect())
     }
 
     pub(super) fn chunks(&self, code: &str) -> Result<Vec<CodeChunk>> {
-        self.language.support().chunks(code, self)
+        let support = self.language.support();
+        let mut chunks: Vec<_> = support
+            .split_ranges(code, self)?
+            .into_iter()
+            .map(|range| CodeChunk {
+                offset: range.start,
+                text: code[range].to_owned(),
+                metadata: Metadata::default(),
+            })
+            .collect();
+        support.annotate_chunks(code, &mut chunks)?;
+        Ok(chunks)
     }
 
-    pub(super) fn split_tree(&self, code: &str, tree: &Tree) -> Vec<String> {
-        let root_node = tree.root_node();
-
-        if root_node.has_error() {
-            tracing::warn!("Syntax error parsing code: {code:?}");
-            return vec![code.to_string()];
+    pub(super) fn split_tree(&self, tree: &Tree, source_len: usize) -> Vec<Range<usize>> {
+        let root = tree.root_node();
+        if root.has_error() {
+            tracing::warn!("Syntax error parsing code");
+            return std::iter::once(0..source_len).collect();
         }
 
-        self.chunk_node(root_node, code, 0, None)
+        let mut chunks = Vec::new();
+        let mut current = 0..0;
+        self.chunk_node(root, &mut current, &mut chunks);
+        self.finish_chunk(&mut current, &mut chunks);
+        chunks
     }
 
     /// Returns the maximum number of bytes allowed in a chunk.

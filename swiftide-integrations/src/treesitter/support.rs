@@ -1,6 +1,6 @@
 //! Internal language contract. The default implementation uses Tree-sitter for
 //! every operation. A language can reuse individual operations independently.
-use std::fmt::Debug;
+use std::{fmt::Debug, ops::Range};
 
 use anyhow::Result;
 use swiftide_core::indexing::{Metadata, TextNode};
@@ -18,14 +18,13 @@ pub(super) trait LanguageSupport: Debug + Sync {
         self.syntax().outline(code)
     }
 
-    fn split(&self, code: &str, splitter: &CodeSplitter) -> Result<Vec<String>> {
-        Ok(splitter.split_tree(code, &self.syntax().tree(code)?))
+    fn split_ranges(&self, code: &str, splitter: &CodeSplitter) -> Result<Vec<Range<usize>>> {
+        Ok(splitter.split_tree(&self.syntax().tree(code)?, code.len()))
     }
 
     /// Indexers can retain document context here, before chunks become independent nodes.
-    fn chunks(&self, code: &str, splitter: &CodeSplitter) -> Result<Vec<CodeChunk>> {
-        let parts = self.split(code, splitter)?;
-        Ok(CodeChunk::from_parts(code, parts))
+    fn annotate_chunks(&self, _code: &str, _chunks: &mut [CodeChunk]) -> Result<()> {
+        Ok(())
     }
 
     fn has_symbols(&self, _node: &TextNode) -> bool {
@@ -48,30 +47,4 @@ pub(super) struct CodeChunk {
     pub text: String,
     pub offset: usize,
     pub metadata: Metadata,
-}
-
-impl CodeChunk {
-    pub fn from_parts(source: &str, parts: Vec<String>) -> Vec<Self> {
-        let mut offset = 0;
-        parts
-            .into_iter()
-            .map(|text| {
-                // Range splitting may omit pieces below the minimum size.
-                let start = source
-                    .get(offset..)
-                    .and_then(|rest| {
-                        rest.strip_prefix(&text)
-                            .map(|_| 0)
-                            .or_else(|| rest.find(&text))
-                    })
-                    .map_or(offset, |gap| offset + gap);
-                offset = start + text.len();
-                Self {
-                    text,
-                    offset: start,
-                    metadata: Metadata::default(),
-                }
-            })
-            .collect()
-    }
 }

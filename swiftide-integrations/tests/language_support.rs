@@ -49,3 +49,24 @@ async fn offsets_account_for_small_pieces_omitted_by_a_chunk_range() {
         node.chunk
     );
 }
+
+#[tokio::test]
+async fn repeated_javascript_keeps_its_own_offset_after_an_oversized_comment() {
+    use futures_util::TryStreamExt;
+    use swiftide_core::{ChunkerTransformer, indexing::TextNode};
+    use swiftide_integrations::treesitter::chunk_code::ChunkCode;
+
+    let comment = "/*\nlet x = 1;\n01234567890123456789\n*/";
+    let source = format!("{comment}\nlet x = 1;");
+    let chunker =
+        ChunkCode::try_for_language_and_chunk_size(SupportedLanguages::Javascript, 20).unwrap();
+    let chunks: Vec<_> = chunker
+        .transform_node(TextNode::new(source))
+        .await
+        .try_collect()
+        .await
+        .unwrap();
+    let last = chunks.last().unwrap();
+    assert_eq!(last.chunk, "\nlet x = 1;");
+    assert_eq!(last.offset, comment.len());
+}
