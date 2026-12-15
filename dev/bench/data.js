@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797337331171,
+  "lastUpdate": 1797341668884,
   "repoUrl": "https://github.com/bosun-ai/swiftide",
   "entries": {
     "Rust Benchmark": [
@@ -40259,6 +40259,114 @@ window.BENCHMARK_DATA = {
             "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
             "value": 2101370,
             "range": "± 1881",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "timonv@gmail.com",
+            "name": "Timon Vonk",
+            "username": "timonv"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "7f62374e1390b5de54eda02bdd53b78490a351e1",
+          "message": "feat(integrations): index Oracle Forms XML and text exports behind a feature flag (#1281)\n\nEnable tree-sitter-oracle-forms for Forms XML, PLD library source and named objects in FRM50 text exports. Preserve owners and source locations when chunking, and link forms, menus and calls to attached libraries.",
+          "timestamp": "2026-12-15T13:25:00Z",
+          "tree_id": "4f5a9c98d50f77ce3ae0ccb5bc7f8d6934b88fea",
+          "url": "https://github.com/bosun-ai/swiftide/commit/7f62374e1390b5de54eda02bdd53b78490a351e1"
+        },
+        "date": 1797341667026,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "load_1",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "load_10",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "run_local_pipeline",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redis",
+            "value": 482661,
+            "range": "± 15307",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redb",
+            "value": 141085,
+            "range": "± 4340",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/8",
+            "value": 1468,
+            "range": "± 1857",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/32",
+            "value": 5482,
+            "range": "± 4882",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/128",
+            "value": 21811,
+            "range": "± 19462",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/2",
+            "value": 4141738,
+            "range": "± 26729",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/2",
+            "value": 2074594,
+            "range": "± 7641",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/8",
+            "value": 16567352,
+            "range": "± 69315",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/8",
+            "value": 2081214,
+            "range": "± 23351",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/32",
+            "value": 66312743,
+            "range": "± 158423",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
+            "value": 2094374,
+            "range": "± 14208",
             "unit": "ns/iter"
           }
         ]
