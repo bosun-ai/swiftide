@@ -10474,6 +10474,7 @@ dependencies = [
  "tree-sitter-c",
  "tree-sitter-c-sharp",
  "tree-sitter-cpp",
+ "tree-sitter-delphi",
  "tree-sitter-elixir",
  "tree-sitter-go",
  "tree-sitter-html",
@@ -11495,6 +11496,16 @@ name = "tree-sitter-cpp"
 version = "0.23.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "df2196ea9d47b4ab4a31b9297eaa5a5d19a0b121dceb9f118f6790ad0ab94743"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
+
+[[package]]
+name = "tree-sitter-delphi"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "59bbde278e94e3df0cbeaf42da150c7c9d425a96022c3e01dc807afced7d2e47"
 dependencies = [
  "cc",
  "tree-sitter-language",

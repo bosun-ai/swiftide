@@ -94,6 +94,9 @@ tree-sitter = [
 ## Adds Perl to the tree-sitter languages
 tree-sitter-perl = ["tree-sitter", "swiftide-integrations/tree-sitter-perl"]
 
+## Delphi units, packages and programs
+tree-sitter-delphi = ["tree-sitter", "swiftide-integrations/tree-sitter-delphi"]
+
 ## OpenAI
 openai = ["swiftide-integrations/openai"]
 
