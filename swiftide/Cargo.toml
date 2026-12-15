@@ -52,7 +52,7 @@ macros = ["dep:swiftide-macros"]
 all = [
   "qdrant",
   "redis",
-  "tree-sitter",
+  "tree-sitter-c-sharp",
   "openai",
   "mistral",
   "fastembed",
@@ -81,6 +81,9 @@ pgvector = ["swiftide-integrations/pgvector"]
 
 ## Enables Redis as an indexing cache and storage
 redis = ["swiftide-integrations/redis"]
+
+## C# support for .cs and .csx files
+tree-sitter-c-sharp = ["tree-sitter", "swiftide-integrations/tree-sitter-c-sharp"]
 
 ## Tree-sitter for various code transformers
 tree-sitter = [

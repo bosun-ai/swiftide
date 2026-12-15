@@ -87,13 +87,13 @@ mod test {
     use super::*;
     use test_case::test_case;
 
+    #[cfg_attr(feature = "tree-sitter-c-sharp", test_case("c-sharp", "public class Program { public static void Main(string[] args) { System.Console.WriteLine(\"Hello, World!\"); } }", "WriteLine", "Main,Program"; "c-sharp"))]
     #[test_case("rust", "fn main() { println!(\"Hello, World!\"); }", "println", "main"; "rust")]
     #[test_case("ruby", "def main; puts 'Hello, World!'; end", "puts", "main"; "ruby")]
     #[test_case("python", "def main(): print('Hello, World!')", "print", "main"; "python")]
     #[test_case("javascript", "function main() { console.log('Hello, World!'); }", "log", "main"; "javascript")]
     #[test_case("typescript", "function main() { console.log('Hello, World!'); }", "log", "main"; "typescript")]
     #[test_case("java", "public class Main { public static void main(String[] args) { System.out.println(\"Hello, World!\"); } }", "println", "Main,main"; "java")]
-    #[test_case("c-sharp", "public class Program { public static void Main(string[] args) { System.Console.WriteLine(\"Hello, World!\"); } }", "WriteLine", "Main,Program"; "c-sharp")]
     #[tokio::test]
     async fn assert_refs_defs_from_code(
         lang: &str,
