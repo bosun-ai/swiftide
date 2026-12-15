@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797334551374,
+  "lastUpdate": 1797335915366,
   "repoUrl": "https://github.com/bosun-ai/swiftide",
   "entries": {
     "Rust Benchmark": [
@@ -40043,6 +40043,114 @@ window.BENCHMARK_DATA = {
             "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
             "value": 2092626,
             "range": "± 3618",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "timonv@gmail.com",
+            "name": "Timon Vonk",
+            "username": "timonv"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "99c3876dcd2b404651b1b6a62d8e02ffb4a09a73",
+          "message": "feat(integrations)!: gate C# parsing behind tree-sitter-c-sharp (#1279)\n\nEnable C# independently on swiftide and swiftide-integrations. Extract records, properties, local functions, file-scoped namespaces and conditional calls.\n\nBREAKING CHANGE: C# users who enable tree-sitter must also enable tree-sitter-c-sharp. The all feature still includes C#.",
+          "timestamp": "2026-12-15T11:48:52Z",
+          "tree_id": "52d706ede9ddd1a3abca1c7b5bb6a399fbb42fde",
+          "url": "https://github.com/bosun-ai/swiftide/commit/99c3876dcd2b404651b1b6a62d8e02ffb4a09a73"
+        },
+        "date": 1797335912905,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "load_1",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "load_10",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "run_local_pipeline",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redis",
+            "value": 514461,
+            "range": "± 27092",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redb",
+            "value": 142950,
+            "range": "± 1203",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/8",
+            "value": 1481,
+            "range": "± 1738",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/32",
+            "value": 5511,
+            "range": "± 5606",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/128",
+            "value": 21910,
+            "range": "± 24347",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/2",
+            "value": 4139019,
+            "range": "± 18418",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/2",
+            "value": 2075499,
+            "range": "± 6809",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/8",
+            "value": 16568972,
+            "range": "± 69636",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/8",
+            "value": 2083838,
+            "range": "± 11704",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/32",
+            "value": 66398032,
+            "range": "± 223064",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
+            "value": 2095919,
+            "range": "± 6279",
             "unit": "ns/iter"
           }
         ]
