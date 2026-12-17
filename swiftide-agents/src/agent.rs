@@ -481,7 +481,7 @@ impl Agent {
             self.pending_user_messages.push_back(query);
         }
 
-        self.invoke_pending_tool_calls().await?;
+        let stopped_by_tool = self.invoke_pending_tool_calls().await?;
 
         if self.has_unfulfilled_tool_calls().await? {
             tracing::warn!(
@@ -491,6 +491,13 @@ impl Agent {
         }
 
         self.flush_pending_user_messages().await?;
+
+        // A tool re-invoked above may have asked the agent to stop (e.g. the
+        // `stop` tool completing on resume). Respect that instead of forcing
+        // the state back to Running and starting a new loop.
+        if stopped_by_tool {
+            return Ok(());
+        }
 
         invoke_hooks!(OnStart, self);
 
@@ -643,7 +650,7 @@ impl Agent {
         Ok(())
     }
 
-    async fn invoke_tools(&mut self, tool_calls: &[ToolCall]) -> Result<(), AgentError> {
+    async fn invoke_tools(&mut self, tool_calls: &[ToolCall]) -> Result<bool, AgentError> {
         tracing::debug!("LLM returned tool calls: {:?}", tool_calls);
 
         let mut handles = vec![];
@@ -735,7 +742,7 @@ impl Agent {
             return Err(error);
         }
 
-        Ok(())
+        Ok(control_stop)
     }
 
     fn find_tool_by_name(&self, tool_name: &str) -> Option<Box<dyn Tool>> {
@@ -883,7 +890,12 @@ impl Agent {
         Ok(!pending_tool_calls(&history).is_empty())
     }
 
-    async fn invoke_pending_tool_calls(&mut self) -> Result<(), AgentError> {
+    /// Invoke any tool calls that are still open from a previous run.
+    ///
+    /// Returns `true` when a re-invoked tool produced a control output
+    /// (stop, feedback, or failure), so the caller can respect it instead
+    /// of starting a new completion loop.
+    async fn invoke_pending_tool_calls(&mut self) -> Result<bool, AgentError> {
         let history = self
             .context
             .history()
@@ -892,10 +904,10 @@ impl Agent {
 
         let pending = pending_tool_calls(&history);
         if !pending.is_empty() {
-            self.invoke_tools(&pending).await?;
+            return self.invoke_tools(&pending).await;
         }
 
-        Ok(())
+        Ok(false)
     }
 
     async fn flush_pending_user_messages(&mut self) -> Result<(), AgentError> {
@@ -2079,5 +2091,46 @@ mod tests {
         // Once the context recovers, the same agent can run again
         agent.run().await.unwrap();
         assert!(agent.is_stopped());
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn test_stop_tool_during_pending_invocation_stays_stopped() {
+        // A stopped agent that is resumed with a pending tool call must
+        // respect the tool's stop output instead of starting a new
+        // completion loop.
+        let mock_llm = MockChatCompletion::new();
+        let mock_tool = MockTool::default();
+        mock_tool.expect_invoke_ok(ToolOutput::stop(), None);
+
+        let context = DefaultContext::default()
+            .with_existing_messages(vec![
+                user!("Hello"),
+                assistant!("Calling tool", ["mock_tool"]),
+            ])
+            .await
+            .unwrap()
+            .to_owned();
+
+        let mut agent = Agent::builder()
+            .context(context)
+            .tools([mock_tool])
+            .llm(&mock_llm)
+            .no_system_prompt()
+            .build()
+            .unwrap();
+
+        agent.run().await.unwrap();
+
+        assert!(agent.is_stopped());
+        assert!(
+            matches!(
+                agent.stop_reason(),
+                Some(crate::state::StopReason::RequestedByTool(..))
+            ),
+            "expected RequestedByTool, got {:?}",
+            agent.stop_reason()
+        );
+        // The mock LLM has no expectations, so it panics if the agent
+        // called it — the agent must not reach the completion loop.
     }
 }
