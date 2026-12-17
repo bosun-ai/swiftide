@@ -59,8 +59,14 @@ impl<
         let num_embeddings = response.data.len();
         tracing::debug!(num_embeddings = num_embeddings, "[Embed] Response openai");
 
-        // WARN: Naively assumes that the order is preserved. Might not always be the case.
-        Ok(response.data.into_iter().map(|d| d.embedding).collect())
+        // Each item carries the position of its input. OpenAI-compatible servers do not always
+        // return the items in request order, and a misordered result would pair chunks with the
+        // embeddings of other chunks. The sort is stable, so a server that reports the same index
+        // for every item keeps its order.
+        let mut data = response.data;
+        data.sort_by_key(|d| d.index);
+
+        Ok(data.into_iter().map(|d| d.embedding).collect())
     }
 }
 
@@ -130,5 +136,48 @@ mod tests {
 
         assert_eq!(embeddings.len(), 1);
         assert_eq!(embeddings[0], vec![0.1, 0.2]);
+    }
+
+    // OpenAI-compatible servers may answer a batch out of request order; `index` is the input
+    // position and must decide the order of the result.
+    #[test_log::test(tokio::test)]
+    async fn test_embed_orders_embeddings_by_index() {
+        let mock_server = MockServer::start().await;
+
+        let response_body = json!({
+            "data": [
+                {"embedding": [0.3, 0.3], "index": 2, "object": "embedding"},
+                {"embedding": [0.1, 0.1], "index": 0, "object": "embedding"},
+                {"embedding": [0.2, 0.2], "index": 1, "object": "embedding"}
+            ],
+            "model": "text-embedding-3-small",
+            "object": "list",
+            "usage": {"prompt_tokens": 6, "total_tokens": 6}
+        });
+
+        Mock::given(method("POST"))
+            .and(path("/embeddings"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(response_body))
+            .mount(&mock_server)
+            .await;
+
+        let config = async_openai::config::OpenAIConfig::new().with_api_base(mock_server.uri());
+        let client = async_openai::Client::with_config(config);
+
+        let openai = OpenAI::builder()
+            .client(client)
+            .default_embed_model("text-embedding-3-small")
+            .build()
+            .unwrap();
+
+        let embeddings = openai
+            .embed(vec!["a".into(), "b".into(), "c".into()])
+            .await
+            .unwrap();
+
+        assert_eq!(
+            embeddings,
+            vec![vec![0.1, 0.1], vec![0.2, 0.2], vec![0.3, 0.3]]
+        );
     }
 }
