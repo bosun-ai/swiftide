@@ -49,11 +49,14 @@ impl ChatCompletion for Anthropic {
             "[ChatCompletion] Response from anthropic"
         );
 
-        let mut message = None;
+        let mut message: Option<String> = None;
         let mut tool_calls = Vec::new();
         for content in response.content.into_iter().flatten() {
             match content {
-                MessageContent::Text(text) if message.is_none() => message = Some(text.text),
+                MessageContent::Text(text) => match &mut message {
+                    Some(existing) => existing.push_str(&text.text),
+                    None => message = Some(text.text),
+                },
                 MessageContent::ToolUse(tool) => tool_calls.push(
                     ToolCall::builder()
                         .id(tool.id)
@@ -948,5 +951,42 @@ mod tests {
         assert_eq!(usage.prompt_tokens, 25);
         assert_eq!(usage.completion_tokens, 15);
         assert_eq!(usage.total_tokens, 40);
+    }
+
+    #[tokio::test]
+    async fn test_complete_concatenates_multiple_text_blocks() {
+        let server = MockServer::start().await;
+
+        Mock::given(method("POST"))
+            .and(path("/v1/messages"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "content": [
+                    {"type": "thinking", "thinking": "hmm", "signature": "sig"},
+                    {"type": "text", "text": "Hello, "},
+                    {"type": "tool_use", "id": "tool_1", "name": "search", "input": {"q": "rust"}},
+                    {"type": "text", "text": "world!"}
+                ]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let client = Anthropic::builder()
+            .client(
+                async_anthropic::Client::builder()
+                    .base_url(server.uri())
+                    .build()
+                    .unwrap(),
+            )
+            .build()
+            .unwrap();
+        let request = ChatCompletionRequest::builder()
+            .messages(vec![ChatMessage::User("hello".into())])
+            .build()
+            .unwrap();
+
+        let response = client.complete(&request).await.unwrap();
+        assert_eq!(response.message(), Some("Hello, world!"));
+        assert_eq!(response.tool_calls().map(<[ToolCall]>::len), Some(1));
     }
 }
