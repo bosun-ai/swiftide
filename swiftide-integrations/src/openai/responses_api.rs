@@ -772,9 +772,9 @@ fn collect_message_text_from_message(
     message: OutputMessage,
     message_separator: &str,
 ) -> Option<String> {
-    let mut text_parts = message.content.into_iter().filter_map(|part| match part {
-        OutputMessageContent::OutputText(text) => Some(text.text),
-        OutputMessageContent::Refusal(_) => None,
+    let mut text_parts = message.content.into_iter().map(|part| match part {
+        OutputMessageContent::OutputText(text) => text.text,
+        OutputMessageContent::Refusal(refusal) => refusal.refusal,
     });
     let mut buffer = text_parts.next()?;
 
@@ -2076,5 +2076,57 @@ mod tests {
         );
         assert_eq!(normalize_responses_function_call_id("fc_abc"), "fc_abc");
         assert_eq!(normalize_responses_function_call_id("custom"), "custom");
+    }
+
+    #[test]
+    fn test_collect_message_text_includes_refusal() {
+        let message: OutputMessage = serde_json::from_value(json!({
+            "id": "msg_refusal",
+            "type": "message",
+            "role": "assistant",
+            "status": "completed",
+            "content": [
+                {
+                    "type": "refusal",
+                    "refusal": "I cannot assist with that."
+                }
+            ]
+        }))
+        .unwrap();
+
+        let text = collect_message_text_from_message(message, "\n");
+        assert_eq!(text.as_deref(), Some("I cannot assist with that."));
+    }
+
+    #[test]
+    fn test_response_to_chat_completion_surfaces_refusal() {
+        let response: Response = serde_json::from_value(json!({
+            "created_at": 0,
+            "id": "resp_refusal",
+            "model": "gpt-4.1",
+            "object": "response",
+            "status": "completed",
+            "output": [
+                {
+                    "id": "msg_refusal",
+                    "type": "message",
+                    "role": "assistant",
+                    "status": "completed",
+                    "content": [
+                        {
+                            "type": "refusal",
+                            "refusal": "I cannot assist with that."
+                        }
+                    ]
+                }
+            ]
+        }))
+        .unwrap();
+
+        let completion = response_to_chat_completion(response).expect("completion");
+        assert_eq!(
+            completion.message.as_deref(),
+            Some("I cannot assist with that.")
+        );
     }
 }
