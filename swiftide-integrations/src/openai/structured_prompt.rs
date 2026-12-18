@@ -122,6 +122,10 @@ impl<
             .await
             .map_err(openai_error_to_language_model_error)?;
 
+        let usage = response.usage.as_ref().map(Usage::from);
+
+        self.track_completion(model, usage.as_ref(), Some(&request), Some(&response));
+
         let message = match response.choices.first() {
             Some(choice) => match (
                 choice.message.content.as_deref(),
@@ -146,10 +150,6 @@ impl<
                 ));
             }
         };
-
-        let usage = response.usage.as_ref().map(Usage::from);
-
-        self.track_completion(model, usage.as_ref(), Some(&request), Some(&response));
 
         let parsed = serde_json::from_str(&message)
             .with_context(|| format!("Failed to parse response\n {message}"))?;
@@ -609,9 +609,15 @@ mod tests {
         let config = OpenAIConfig::new().with_api_base(mock_server.uri());
         let client = Client::with_config(config);
 
+        let (usage_tx, mut usage_rx) = tokio::sync::mpsc::unbounded_channel();
+
         let openai = OpenAI::builder()
             .client(client)
             .default_prompt_model("gpt-4.1-mini")
+            .on_usage(move |usage| {
+                let _ = usage_tx.send(usage.total_tokens);
+                Ok(())
+            })
             .build()
             .unwrap();
 
@@ -629,5 +635,11 @@ mod tests {
                 .contains("I cannot assist with that request."),
             "expected refusal text in error, got: {err}"
         );
+        let reported_total_tokens =
+            tokio::time::timeout(std::time::Duration::from_secs(1), usage_rx.recv())
+                .await
+                .expect("timed out waiting for usage callback")
+                .expect("usage channel closed without reporting usage");
+        assert_eq!(reported_total_tokens, 12);
     }
 }
