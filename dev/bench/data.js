@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797607246318,
+  "lastUpdate": 1797608727809,
   "repoUrl": "https://github.com/bosun-ai/swiftide",
   "entries": {
     "Rust Benchmark": [
@@ -40691,6 +40691,114 @@ window.BENCHMARK_DATA = {
             "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
             "value": 2115448,
             "range": "± 4156",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "82875882+pcbeingused33@users.noreply.github.com",
+            "name": "Alex Castillo González",
+            "username": "pcbeingused33"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "aeb05e98c7a9f3f0ff7609dc839d01978037fac5",
+          "message": "fix(openai): surface model refusal in chat completions and prompts (#1287)\n\n### Problem\n\nWhen OpenAI's Chat Completions API refuses a request, it returns\n`message.content: null` (or empty) alongside a populated\n`message.refusal` string. Previously, `GenericOpenAI` only inspected\n`content`:\n\n- `complete` returned a `ChatCompletionResponse` with `message: None`,\nsilently dropping the refusal.\n- `prompt` failed with `LanguageModelError::PermanentError(\"Expected\ncontent in response\")`, discarding the refusal reason.\n- `structured_prompt` also failed with `\"Expected content in response\"`\ninstead of surfacing the refusal reason.\n\n### Fix\n\n- `swiftide-integrations/src/openai/chat_completion.rs`: fall back to\n`choice.message.refusal` in `complete` when `content` is `None` or empty\n(matching how Mistral Responses API already surfaces refusals in\n`ChatCompletionResponse::message`).\n- `swiftide-integrations/src/openai/simple_prompt.rs`: fall back to\n`choice.message.refusal` when `content` is `None` or empty.\n- `swiftide-integrations/src/openai/structured_prompt.rs`: return\n`LanguageModelError::PermanentError(\"Model refused request: <refusal>\")`\nwhen `content` is `None`/empty and `refusal` is present.\n\n### Tests\n\nAdded `wiremock` unit tests covering `complete`, `prompt`, and\n`structured_prompt` with `content: null` and a populated `refusal`.\n\n**Before** (on `master`):\n```\ntest openai::chat_completion::tests::test_complete_surfaces_refusal_when_content_is_null ... FAILED\ntest openai::simple_prompt::tests::test_prompt_surfaces_refusal_when_content_is_null ... FAILED\ntest openai::structured_prompt::tests::test_structured_prompt_surfaces_refusal_error ... FAILED\ntest result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 100 filtered out\n```\n\n**After** (with this change):\n```\ntest openai::chat_completion::tests::test_complete_surfaces_refusal_when_content_is_null ... ok\ntest openai::simple_prompt::tests::test_prompt_surfaces_refusal_when_content_is_null ... ok\ntest openai::structured_prompt::tests::test_structured_prompt_surfaces_refusal_error ... ok\ntest result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 100 filtered out\n```\n\n---\n*This PR was prepared with AI assistance (Gemini / Antigravity) and\nverified against the local test suite.*\n\n\n<!-- This is an auto-generated comment: release notes by coderabbit.ai\n-->\n<!-- coderabbit-ai-generated:v1 -->\n\n## Summary by CodeRabbit\n\n* **Bug Fixes**\n* Chat completion and simple prompt responses now use refusal text when\nmessage content is null or empty, while preserving the original content\nvalue when no non-empty refusal is available.\n* Structured prompts now report non-empty refusal text as an error\ninstead of returning it as a response. Usage information is still\nreported when a refusal is returned.\n* Structured prompts continue to return non-empty message content and\nreport an error when the response has no choice or no content. Empty\ncontent without a refusal remains accepted.\n<!-- end of auto-generated comment: release notes by coderabbit.ai -->\n\n---------\n\nCo-authored-by: Timon Vonk <timonv@gmail.com>",
+          "timestamp": "2026-12-18T15:35:13Z",
+          "tree_id": "fef0d0487d3713af651745bf783a84cb71a3f5fe",
+          "url": "https://github.com/bosun-ai/swiftide/commit/aeb05e98c7a9f3f0ff7609dc839d01978037fac5"
+        },
+        "date": 1797608725003,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "load_1",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "load_10",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "run_local_pipeline",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redis",
+            "value": 663606,
+            "range": "± 14052",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redb",
+            "value": 182354,
+            "range": "± 2676",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/8",
+            "value": 1505,
+            "range": "± 1801",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/32",
+            "value": 5498,
+            "range": "± 5114",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/128",
+            "value": 21615,
+            "range": "± 23837",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/2",
+            "value": 4165168,
+            "range": "± 13852",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/2",
+            "value": 2082772,
+            "range": "± 3455",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/8",
+            "value": 16626553,
+            "range": "± 56492",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/8",
+            "value": 2088587,
+            "range": "± 5206",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/32",
+            "value": 66551137,
+            "range": "± 156228",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
+            "value": 2102709,
+            "range": "± 2526",
             "unit": "ns/iter"
           }
         ]
