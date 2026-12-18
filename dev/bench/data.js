@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797353166788,
+  "lastUpdate": 1797607246318,
   "repoUrl": "https://github.com/bosun-ai/swiftide",
   "entries": {
     "Rust Benchmark": [
@@ -40583,6 +40583,114 @@ window.BENCHMARK_DATA = {
             "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
             "value": 2123407,
             "range": "± 12822",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "timonv@gmail.com",
+            "name": "Timon Vonk",
+            "username": "timonv"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d717a45dbe4235ab02bd82001687e6ce93adbe2e",
+          "message": "fix(core): retry transient embedding failures in LanguageModelWithBackOff (#1288)\n\n## Why\n\n`LanguageModelWithBackOff` retries prompts and chat completions, but its\n`EmbeddingModel` implementation called the inner model once:\n\n```rust\nasync fn embed(&self, input: Vec<String>) -> Result<Embeddings, LanguageModelError> {\n    self.inner.embed(input).await\n}\n```\n\nSo a rate limit (429) or server error while embedding failed an indexing\nrun on the first attempt, even though the model was wrapped in a\nbackoff.\n\n## What changes\n\n`embed` goes through the same retry path as the other implementations.\nTransient errors are retried until the backoff's time budget is spent;\npermanent and context-length errors still fail at once.\n\nEach attempt sends its own copy of the input, because the inner model\ntakes it by value. The public trait is unchanged.\n\n## How I checked\n\nFour new tests next to the existing decorator tests. Before the fix, the\nfirst and last failed; all pass now.\n\n- A model that fails transiently twice and then succeeds returns the\nembeddings, and every attempt received the full input.\n- A permanent error is not retried.\n- A context-length error is not retried.\n- Retries stop once the backoff's time budget is spent.\n\n`cargo test -p swiftide-core --all-features`: 109 passed. `cargo clippy\n--all-targets --all-features --workspace` and `cargo +nightly fmt\n--check` are clean.\n\nThe OpenAI-compatible embedding client already classifies 408, 429 and\n5xx as transient, so those are now retried.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n\n<!-- This is an auto-generated comment: release notes by coderabbit.ai\n-->\n\n<!-- coderabbit-ai-generated:v1 -->\n\n## Summary by CodeRabbit\n\n* **Bug Fixes**\n* Embedding requests now retry temporary failures while keeping the\ninput consistent across attempts. Permanent failures and context-length\nerrors stop immediately, and retries stop when the configured time limit\nis reached. This makes embedding failure handling more predictable and\navoids repeated attempts when an error cannot be resolved or the retry\nwindow has expired.\n\n<!-- end of auto-generated comment: release notes by coderabbit.ai -->\n\nCo-authored-by: Claude Fable 5.2 <noreply@anthropic.com>",
+          "timestamp": "2026-12-18T15:08:16Z",
+          "tree_id": "9873ef3a13c49ec6e21058a831836443e1693a2e",
+          "url": "https://github.com/bosun-ai/swiftide/commit/d717a45dbe4235ab02bd82001687e6ce93adbe2e"
+        },
+        "date": 1797607242975,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "load_1",
+            "value": 1,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "load_10",
+            "value": 1,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "run_local_pipeline",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redis",
+            "value": 937139,
+            "range": "± 30333",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redb",
+            "value": 245789,
+            "range": "± 2750",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/8",
+            "value": 1859,
+            "range": "± 2340",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/32",
+            "value": 6730,
+            "range": "± 6998",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/128",
+            "value": 26061,
+            "range": "± 25980",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/2",
+            "value": 4162267,
+            "range": "± 16967",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/2",
+            "value": 2088425,
+            "range": "± 9033",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/8",
+            "value": 16613763,
+            "range": "± 45542",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/8",
+            "value": 2098731,
+            "range": "± 7395",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/32",
+            "value": 66539709,
+            "range": "± 204498",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
+            "value": 2115448,
+            "range": "± 4156",
             "unit": "ns/iter"
           }
         ]
