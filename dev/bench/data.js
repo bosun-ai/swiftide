@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797608727809,
+  "lastUpdate": 1797610059918,
   "repoUrl": "https://github.com/bosun-ai/swiftide",
   "entries": {
     "Rust Benchmark": [
@@ -40799,6 +40799,114 @@ window.BENCHMARK_DATA = {
             "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
             "value": 2102709,
             "range": "± 2526",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "alialrikabi313a@gmail.com",
+            "name": "Ali Hashim Al-Rikabi",
+            "username": "alialrikabi313"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "89bb26d8c0384b60bd7abb7030bbec79d56bddf2",
+          "message": "fix(openai): order embeddings by their input index (#1285)\n\n## What\n\n`EmbeddingModel::embed` for the OpenAI client (and every client built on\n`GenericOpenAI`: Ollama, Gemini, Groq, OpenRouter, DashScope, ...) now\nsorts the response items by their `index` before returning the vectors.\n\n## Why\n\n`POST /embeddings` returns one `data` item per input, and each item\ncarries `index`, the position of its input in the request. `embed`\nignored it and returned the items in arrival order, with a `WARN:\nNaively assumes that the order is preserved` note in the code. Some\nOpenAI-compatible servers batch or parallelise internally and answer out\nof order. In that case the indexing pipeline pairs chunk `i` with the\nvector of another chunk without any error, and retrieval quality\ndegrades silently.\n\nThe sort is stable. A server that reports the same `index` for all items\n(or `0` throughout) therefore keeps its response order, so nothing\nchanges for it. Servers that already answer in order are unaffected.\n\n## Test\n\n`test_embed_orders_embeddings_by_index` (in `openai/embed.rs`) mocks a\nthree-item response with indexes `2, 0, 1` and expects the vectors back\nin input order. I considered extending `test_embed_success`, but that\ntest sends two inputs and mocks one item, so a separate case was\nclearer.\n\nVerified on Linux (WSL), `cargo test -p swiftide-integrations --features\nanthropic,openai --lib -- openai::embed`:\n\n- without the sort: `test_embed_orders_embeddings_by_index` fails\n(`left: [[0.3, 0.3], [0.1, 0.1], [0.2, 0.2]]`, `right: [[0.1, 0.1],\n[0.2, 0.2], [0.3, 0.3]]`)\n- with the sort: all `openai::embed` tests pass\n\n`cargo fmt -p swiftide-integrations -- --check` is clean (stable\nrustfmt, so the nightly-only comment options were not applied).\n\n## Not covered\n\n- I did not add an error for a response with a different number of items\nthan inputs; the existing `test_embed_success` relies on that being\ntolerated.\n- Only the `GenericOpenAI` embedder was changed. The Bedrock, FastEmbed\nand Mistral embedders were not touched; I did not check them for the\nsame assumption.\n- Clippy over the whole workspace and the all-features test run were not\nexecuted locally; the crate does not compile on Windows (`swiftide-core`\nuses `std::os::unix`), so everything above ran under WSL.\n\n\n<!-- This is an auto-generated comment: release notes by coderabbit.ai\n-->\n\n<!-- coderabbit-ai-generated:v1 -->\n\n## Summary by CodeRabbit\n\n* **Bug Fixes**\n* Embeddings are now returned in request order, even when the service\nresponds with results out of order.\n\n<!-- end of auto-generated comment: release notes by coderabbit.ai -->\n\nCo-authored-by: alialrikabi313 <180556501+alialrikabi313@users.noreply.github.com>",
+          "timestamp": "2026-12-18T15:57:00Z",
+          "tree_id": "49fa04d3b69784e298f463c1a03522d11931bd3a",
+          "url": "https://github.com/bosun-ai/swiftide/commit/89bb26d8c0384b60bd7abb7030bbec79d56bddf2"
+        },
+        "date": 1797610057125,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "load_1",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "load_10",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "run_local_pipeline",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redis",
+            "value": 664768,
+            "range": "± 13548",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redb",
+            "value": 184435,
+            "range": "± 1991",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/8",
+            "value": 1546,
+            "range": "± 2106",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/32",
+            "value": 5793,
+            "range": "± 2871",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/128",
+            "value": 21632,
+            "range": "± 10417",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/2",
+            "value": 4139503,
+            "range": "± 19568",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/2",
+            "value": 2079960,
+            "range": "± 6129",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/8",
+            "value": 16556371,
+            "range": "± 79101",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/8",
+            "value": 2087882,
+            "range": "± 6277",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/32",
+            "value": 66264906,
+            "range": "± 301809",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
+            "value": 2101456,
+            "range": "± 2030",
             "unit": "ns/iter"
           }
         ]
