@@ -122,13 +122,30 @@ impl<
             .await
             .map_err(openai_error_to_language_model_error)?;
 
-        let message = response
-            .choices
-            .first()
-            .and_then(|choice| choice.message.content.clone())
-            .ok_or_else(|| {
-                LanguageModelError::PermanentError("Expected content in response".into())
-            })?;
+        let message = match response.choices.first() {
+            Some(choice) => match (
+                choice.message.content.as_deref(),
+                choice.message.refusal.as_deref(),
+            ) {
+                (Some(content), _) if !content.is_empty() => content.to_owned(),
+                (_, Some(refusal)) if !refusal.is_empty() => {
+                    return Err(LanguageModelError::PermanentError(
+                        format!("Model refused request: {refusal}").into(),
+                    ));
+                }
+                (Some(content), _) => content.to_owned(),
+                _ => {
+                    return Err(LanguageModelError::PermanentError(
+                        "Expected content in response".into(),
+                    ));
+                }
+            },
+            None => {
+                return Err(LanguageModelError::PermanentError(
+                    "Expected content in response".into(),
+                ));
+            }
+        };
 
         let usage = response.usage.as_ref().map(Usage::from);
 
@@ -556,5 +573,61 @@ mod tests {
 
         let result: SimpleOutput = openai.structured_prompt("Render".into()).await.unwrap();
         assert_eq!(result.answer, "ok");
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn test_structured_prompt_surfaces_refusal_error() {
+        let mock_server = MockServer::start().await;
+
+        Mock::given(method("POST"))
+            .and(path("/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": "chatcmpl-refusal",
+                "object": "chat.completion",
+                "created": 123,
+                "model": "gpt-4.1-mini",
+                "choices": [{
+                    "index": 0,
+                    "message": {
+                        "role": "assistant",
+                        "content": null,
+                        "refusal": "I cannot assist with that request.",
+                        "annotations": []
+                    },
+                    "logprobs": null,
+                    "finish_reason": "stop"
+                }],
+                "usage": {
+                    "prompt_tokens": 5,
+                    "completion_tokens": 7,
+                    "total_tokens": 12
+                }
+            })))
+            .mount(&mock_server)
+            .await;
+
+        let config = OpenAIConfig::new().with_api_base(mock_server.uri());
+        let client = Client::with_config(config);
+
+        let openai = OpenAI::builder()
+            .client(client)
+            .default_prompt_model("gpt-4.1-mini")
+            .build()
+            .unwrap();
+
+        let err = openai
+            .structured_prompt::<SimpleOutput>("Do something disallowed".into())
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(err, LanguageModelError::PermanentError(_)),
+            "expected PermanentError, got {err:?}"
+        );
+        assert!(
+            err.to_string()
+                .contains("I cannot assist with that request."),
+            "expected refusal text in error, got: {err}"
+        );
     }
 }

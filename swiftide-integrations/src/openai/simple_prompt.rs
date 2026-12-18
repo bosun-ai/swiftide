@@ -100,7 +100,16 @@ impl<
         let message = response
             .choices
             .first()
-            .and_then(|choice| choice.message.content.clone())
+            .and_then(|choice| {
+                choice
+                    .message
+                    .content
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| choice.message.refusal.as_deref().filter(|s| !s.is_empty()))
+                    .or(choice.message.content.as_deref())
+                    .map(ToOwned::to_owned)
+            })
             .ok_or_else(|| {
                 LanguageModelError::PermanentError("Expected content in response".into())
             })?;
@@ -402,5 +411,52 @@ mod tests {
 
         let result = openai.prompt("Say hi".into()).await.unwrap();
         assert_eq!(result, "responses extra body validated");
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn test_prompt_surfaces_refusal_when_content_is_null() {
+        let mock_server = MockServer::start().await;
+
+        Mock::given(method("POST"))
+            .and(path("/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "chatcmpl-refusal",
+                "object": "chat.completion",
+                "created": 123,
+                "model": "gpt-4.1-mini",
+                "choices": [{
+                    "index": 0,
+                    "message": {
+                        "role": "assistant",
+                        "content": null,
+                        "refusal": "I cannot assist with that request.",
+                        "annotations": []
+                    },
+                    "logprobs": null,
+                    "finish_reason": "stop"
+                }],
+                "usage": {
+                    "prompt_tokens": 5,
+                    "completion_tokens": 7,
+                    "total_tokens": 12
+                }
+            })))
+            .mount(&mock_server)
+            .await;
+
+        let config = async_openai::config::OpenAIConfig::new().with_api_base(mock_server.uri());
+        let client = async_openai::Client::with_config(config);
+
+        let openai = OpenAI::builder()
+            .client(client)
+            .default_prompt_model("gpt-4.1-mini")
+            .build()
+            .unwrap();
+
+        let result = openai
+            .prompt("Do something disallowed".into())
+            .await
+            .unwrap();
+        assert_eq!(result, "I cannot assist with that request.");
     }
 }
