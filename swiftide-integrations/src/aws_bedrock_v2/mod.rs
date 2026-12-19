@@ -776,8 +776,8 @@ fn truncate_data_url(url: &str) -> Option<String> {
         return None;
     }
 
-    let preview = &data[..MAX_DATA_PREVIEW];
-    let truncated = data.len() - MAX_DATA_PREVIEW;
+    let preview = &data[..data.floor_char_boundary(MAX_DATA_PREVIEW)];
+    let truncated = data.len() - preview.len();
 
     Some(format!(
         "{prefix},{preview}...[truncated {truncated} chars]"
@@ -1269,5 +1269,14 @@ mod tests {
             stream_internal,
             LanguageModelError::TransientError(_)
         ));
+    }
+
+    #[cfg(feature = "langfuse")]
+    #[test]
+    fn truncate_data_url_handles_multibyte_data() {
+        let url = format!("data:text/plain,a{}", "é".repeat(20));
+        let expected = format!("data:text/plain,a{}...[truncated 10 chars]", "é".repeat(15));
+
+        assert_eq!(super::truncate_data_url(&url), Some(expected));
     }
 }
