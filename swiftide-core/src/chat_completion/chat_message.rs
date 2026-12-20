@@ -400,7 +400,7 @@ fn truncate_data_url(url: &str) -> Cow<'_, str> {
     }
 
     let preview = &data[..data.floor_char_boundary(MAX_DATA_PREVIEW)];
-    let truncated = data.len() - preview.len();
+    let truncated = data[preview.len()..].chars().count();
 
     Cow::Owned(format!(
         "{prefix},{preview}...[truncated {truncated} chars]"
@@ -414,7 +414,7 @@ mod tests {
     #[test]
     fn truncate_data_url_handles_multibyte_data() {
         let url = format!("data:text/plain,a{}", "é".repeat(20));
-        let expected = format!("data:text/plain,a{}...[truncated 10 chars]", "é".repeat(15));
+        let expected = format!("data:text/plain,a{}...[truncated 5 chars]", "é".repeat(15));
 
         assert_eq!(truncate_data_url(&url), expected);
     }
