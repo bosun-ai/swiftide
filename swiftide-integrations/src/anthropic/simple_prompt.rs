@@ -80,16 +80,19 @@ impl SimplePrompt for Anthropic {
 
         let content = response
             .content
-            .and_then(|content| content.into_iter().next())
+            .filter(|content| !content.is_empty())
             .context("No messages in response")
             .map_err(LanguageModelError::permanent)?;
 
-        let MessageContent::Text(text) = content else {
-            return Err(LanguageModelError::permanent(anyhow::anyhow!(
-                "No text in response"
-            )));
-        };
-        Ok(text.text)
+        // Thinking blocks can precede the text, so look for the first text block
+        content
+            .into_iter()
+            .find_map(|block| match block {
+                MessageContent::Text(text) => Some(text.text),
+                _ => None,
+            })
+            .context("No text in response")
+            .map_err(LanguageModelError::permanent)
     }
 }
 
@@ -133,6 +136,32 @@ mod tests {
         let result = client.prompt("hello".into()).await.unwrap();
 
         // Assert the result
+        assert_eq!(result, "mocked response");
+    }
+
+    #[tokio::test]
+    async fn test_simple_prompt_skips_thinking_blocks() {
+        let mock_server = MockServer::start().await;
+
+        Mock::given(method("POST"))
+            .and(path("/v1/messages"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "content": [
+                    {"type": "thinking", "thinking": "", "signature": "sig"},
+                    {"type": "text", "text": "mocked response"}
+                ]
+            })))
+            .mount(&mock_server)
+            .await;
+
+        let client = async_anthropic::Client::builder()
+            .base_url(mock_server.uri())
+            .build()
+            .unwrap();
+        let client = Anthropic::builder().client(client).build().unwrap();
+
+        let result = client.prompt("hello".into()).await.unwrap();
+
         assert_eq!(result, "mocked response");
     }
 }

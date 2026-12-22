@@ -1,5 +1,19 @@
+#[cfg(feature = "tree-sitter-delphi")]
+pub(super) mod delphi;
+
 // https://github.com/tree-sitter/tree-sitter-ruby/blob/master/queries/tags.scm
 pub mod ruby {
+    use crate::treesitter::syntax::{Queries, TreeSitter};
+
+    pub(in crate::treesitter) const SUPPORT: TreeSitter = TreeSitter {
+        grammar: || tree_sitter_ruby::LANGUAGE.into(),
+        extensions: &["rb"],
+        queries: Some(Queries::new(DEFS, REFS)),
+        omit: Some(|node, _| {
+            node.kind() == "body_statement" && node.parent().is_some_and(|p| p.kind() == "method")
+        }),
+    };
+
     pub const DEFS: &str = r"
 (
   [
@@ -56,6 +70,20 @@ pub mod ruby {
 
 // https://github.com/tree-sitter/tree-sitter-python/blob/master/queries/tags.scm
 pub mod python {
+    use crate::treesitter::syntax::{Queries, TreeSitter};
+
+    pub(in crate::treesitter) const SUPPORT: TreeSitter = TreeSitter {
+        grammar: || tree_sitter_python::LANGUAGE.into(),
+        extensions: &["py"],
+        queries: Some(Queries::new(DEFS, REFS)),
+        omit: Some(|node, _| {
+            node.kind() == "block"
+                && node
+                    .parent()
+                    .is_some_and(|p| p.kind() == "function_definition")
+        }),
+    };
+
     pub const DEFS: &str = r#"
             (class_definition
                 name: (identifier) @name)
@@ -81,6 +109,15 @@ pub mod python {
 
 // https://github.com/tree-sitter/tree-sitter-typescript/blob/master/queries/tags.scm
 pub mod typescript {
+    use crate::treesitter::syntax::{Queries, TreeSitter};
+
+    pub(in crate::treesitter) const SUPPORT: TreeSitter = TreeSitter {
+        grammar: || tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
+        extensions: &["ts", "tsx", "js", "jsx"],
+        queries: Some(Queries::new(DEFS, REFS)),
+        omit: Some(|node, _| node.kind() == "statement_block"),
+    };
+
     pub const DEFS: &str = r#"
             (function_signature
                 name: (identifier) @name)
@@ -164,6 +201,15 @@ pub mod typescript {
 
 // https://github.com/tree-sitter/tree-sitter-javascript/blob/master/queries/tags.scm
 pub mod javascript {
+    use crate::treesitter::syntax::{Queries, TreeSitter};
+
+    pub(in crate::treesitter) const SUPPORT: TreeSitter = TreeSitter {
+        grammar: || tree_sitter_javascript::LANGUAGE.into(),
+        extensions: &["js", "jsx"],
+        queries: Some(Queries::new(DEFS, REFS)),
+        omit: Some(|node, _| node.kind() == "statement_block"),
+    };
+
     pub const DEFS: &str = r#"
         (
         (method_definition
@@ -252,6 +298,15 @@ pub mod javascript {
 
 // https://github.com/tree-sitter/tree-sitter-rust/blob/master/queries/tags.scm
 pub mod rust {
+    use crate::treesitter::syntax::{Queries, TreeSitter};
+
+    pub(in crate::treesitter) const SUPPORT: TreeSitter = TreeSitter {
+        grammar: || tree_sitter_rust::LANGUAGE.into(),
+        extensions: &["rs"],
+        queries: Some(Queries::new(DEFS, REFS)),
+        omit: Some(|node, _| node.kind() == "block"),
+    };
+
     pub const DEFS: &str = "
             (struct_item
                 name: (type_identifier) @name)
@@ -297,6 +352,15 @@ pub mod rust {
 
 // https://github.com/tree-sitter/tree-sitter-java/blob/master/queries/tags.scm
 pub mod java {
+    use crate::treesitter::syntax::{Queries, TreeSitter};
+
+    pub(in crate::treesitter) const SUPPORT: TreeSitter = TreeSitter {
+        grammar: || tree_sitter_java::LANGUAGE.into(),
+        extensions: &["java"],
+        queries: Some(Queries::new(DEFS, REFS)),
+        omit: Some(|node, _| node.kind() == "block"),
+    };
+
     pub const DEFS: &str = "
            (class_declaration
                 name: (identifier) @name)
@@ -324,6 +388,15 @@ pub mod java {
 }
 
 pub mod go {
+    use crate::treesitter::syntax::{Queries, TreeSitter};
+
+    pub(in crate::treesitter) const SUPPORT: TreeSitter = TreeSitter {
+        grammar: || tree_sitter_go::LANGUAGE.into(),
+        extensions: &["go"],
+        queries: Some(Queries::new(DEFS, REFS)),
+        omit: None,
+    };
+
     pub const DEFS: &str = r"
     (function_declaration
     name: (identifier) @name)
@@ -361,6 +434,15 @@ pub mod go {
 }
 
 pub mod solidity {
+    use crate::treesitter::syntax::{Queries, TreeSitter};
+
+    pub(in crate::treesitter) const SUPPORT: TreeSitter = TreeSitter {
+        grammar: || tree_sitter_solidity::LANGUAGE.into(),
+        extensions: &["sol"],
+        queries: Some(Queries::new(DEFS, REFS)),
+        omit: None,
+    };
+
     pub const DEFS: &str = r"
     (function_definition
     name: (identifier) @name)
@@ -402,7 +484,17 @@ pub mod solidity {
     ";
 }
 // https://github.com/tree-sitter/tree-sitter-c-sharp/blob/master/queries/tags.scm
+#[cfg(feature = "tree-sitter-c-sharp")]
 pub mod csharp {
+    use crate::treesitter::syntax::{Queries, TreeSitter};
+
+    pub(in crate::treesitter) const SUPPORT: TreeSitter = TreeSitter {
+        grammar: || tree_sitter_c_sharp::LANGUAGE.into(),
+        extensions: &["cs", "csx"],
+        queries: Some(Queries::new(DEFS, REFS)),
+        omit: Some(|node, _| matches!(node.kind(), "block" | "arrow_expression_clause")),
+    };
+
     pub const DEFS: &str = r"
         (class_declaration
             name: (identifier) @name)
@@ -413,8 +505,14 @@ pub mod csharp {
         (method_declaration
             name: (identifier) @name)
 
-        (namespace_declaration
-            name: (identifier) @name)
+        (namespace_declaration name: (_) @name)
+        (file_scoped_namespace_declaration name: (_) @name)
+        (record_declaration name: (identifier) @name)
+        (struct_declaration name: (identifier) @name)
+        (enum_declaration name: (identifier) @name)
+        (constructor_declaration name: (identifier) @name)
+        (property_declaration name: (identifier) @name)
+        (local_function_statement name: (identifier) @name)
     ";
 
     pub const REFS: &str = r"
@@ -437,7 +535,18 @@ pub mod csharp {
             type: (identifier) @name)
 
         (invocation_expression
-            function: (member_access_expression
-                name: (identifier) @name))
+            function: [
+                (identifier) @name
+                (generic_name (identifier) @name)
+                (conditional_access_expression
+                    (member_binding_expression name: [
+                        (identifier) @name
+                        (generic_name (identifier) @name)
+                    ]))
+                (member_access_expression name: [
+                    (identifier) @name
+                    (generic_name (identifier) @name)
+                ])
+            ])
     ";
 }

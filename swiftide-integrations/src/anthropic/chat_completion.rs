@@ -353,10 +353,11 @@ fn message_to_anthropic(message: &ChatMessage) -> Result<Option<Message>> {
                 MessageContent::ToolUse(ToolUse {
                     id: tool_call.id().to_owned(),
                     name: tool_call.name().to_owned(),
+                    // Anthropic rejects a null input; a call without arguments streams as ""
                     input: tool_call
                         .args()
                         .and_then(|args| args.parse().ok())
-                        .unwrap_or_default(),
+                        .unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new())),
                 })
             }));
 
@@ -777,6 +778,52 @@ mod tests {
         assert_eq!(built.system.as_deref(), Some("system prompt"));
         assert_eq!(built.messages.len(), 2);
         assert_eq!(built.messages[1].content.len(), 2);
+    }
+
+    #[test]
+    fn test_build_request_sends_empty_object_for_tool_call_without_args() {
+        // A streamed tool call without arguments ends with an empty `partial_json`
+        let mut response = ChatCompletionResponse::default();
+        append_delta_from_chunk(
+            &MessagesStreamEvent::ContentBlockStart {
+                index: 0,
+                content_block: MessageContent::ToolUse(ToolUse {
+                    id: "tool_1".into(),
+                    name: "list_files".into(),
+                    input: json!({}),
+                }),
+            },
+            &mut response,
+        );
+        append_delta_from_chunk(
+            &MessagesStreamEvent::ContentBlockDelta {
+                index: 0,
+                delta: ContentBlockDelta::InputJsonDelta {
+                    partial_json: String::new(),
+                },
+            },
+            &mut response,
+        );
+        let streamed = response.tool_calls.expect("tool call").remove(0);
+        let without_args = ToolCall::builder()
+            .id("tool_2")
+            .name("list_files")
+            .build()
+            .unwrap();
+
+        let messages = [
+            ChatMessage::User("hello".into()),
+            ChatMessage::Assistant(None, Some(vec![streamed, without_args])),
+        ];
+        let request = ChatCompletionRequest::from(messages.as_slice());
+
+        let client = Anthropic::builder().build().unwrap();
+        let built = client.build_request(&request).unwrap();
+
+        let body = serde_json::to_value(&built).unwrap();
+        let content = &body["messages"][1]["content"];
+        assert_eq!(content[0]["input"], json!({}));
+        assert_eq!(content[1]["input"], json!({}));
     }
 
     #[tokio::test]

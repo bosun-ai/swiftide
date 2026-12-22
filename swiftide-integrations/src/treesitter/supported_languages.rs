@@ -56,6 +56,7 @@ pub enum SupportedLanguages {
     Java,
     #[serde(alias = "go")]
     Go,
+    #[cfg(feature = "tree-sitter-c-sharp")]
     #[serde(rename = "c-sharp", alias = "csharp", alias = "c#", alias = "C#")]
     #[strum(
         serialize = "csharp",
@@ -67,6 +68,11 @@ pub enum SupportedLanguages {
     CSharp,
     #[serde(alias = "solidity")]
     Solidity,
+    /// COBOL programs and copybooks. The raw grammar expects fixed source columns.
+    /// Use [`CodeParser`](super::CodeParser) to handle free source and format directives.
+    #[cfg(feature = "tree-sitter-cobol")]
+    #[serde(alias = "cobol", alias = "COBOL")]
+    Cobol,
     #[serde(alias = "c")]
     C,
     #[serde(alias = "cpp", alias = "c++", alias = "C++", rename = "C++")]
@@ -77,8 +83,23 @@ pub enum SupportedLanguages {
         to_string = "C++"
     )]
     Cpp,
+    /// Delphi units, packages and programs.
+    #[cfg(feature = "tree-sitter-delphi")]
+    #[serde(alias = "delphi")]
+    Delphi,
     #[serde(alias = "elixir")]
     Elixir,
+    /// Oracle Forms XML, PLD library source and FRM50 text object names.
+    /// The raw Tree-sitter grammar handles XML. Use [`CodeParser`](super::CodeParser) for text
+    /// exports.
+    #[cfg(feature = "tree-sitter-oracle-forms")]
+    #[serde(rename = "oracle-forms", alias = "OracleForms", alias = "oracleforms")]
+    #[strum(
+        serialize = "oracle-forms",
+        serialize = "OracleForms",
+        to_string = "oracle-forms"
+    )]
+    OracleForms,
     #[serde(alias = "html", alias = "Html")]
     HTML,
     #[serde(alias = "php", alias = "PHP", alias = "Php")]
@@ -100,107 +121,76 @@ impl Hash for SupportedLanguages {
     }
 }
 
-/// Static array of file extensions for Rust files.
-static RUST_EXTENSIONS: &[&str] = &["rs"];
-
-/// Static array of file extensions for Typescript files.
-static TYPESCRIPT_EXTENSIONS: &[&str] = &["ts", "tsx", "js", "jsx"];
-
-/// Static array of file extensions for Python files.
-static PYTHON_EXTENSIONS: &[&str] = &["py"];
-
-/// Static array of file extensions for Ruby files.
-static RUBY_EXTENSIONS: &[&str] = &["rb"];
-
-/// Static array of file extensions for Javascript files.
-static JAVASCRIPT_EXTENSIONS: &[&str] = &["js", "jsx"];
-
-/// Static array of file extensions for Java files.
-static JAVA_EXTENSIONS: &[&str] = &["java"];
-
-/// Static array of file extensions for Go files.
-static GO_EXTENSIONS: &[&str] = &["go"];
-
-/// Static array of file extensions for C# files.
-static C_SHARP_EXTENSIONS: &[&str] = &["cs", "csx"];
-
-/// Static array of file extensions for Solidity files.
-static SOLIDITY_EXTENSIONS: &[&str] = &["sol"];
-
-/// Static array of file extensions for C files.
-static C_EXTENSIONS: &[&str] = &["c", "h", "o"];
-
-/// Static array of file extensions for C++ files.
-static CPP_EXTENSIONS: &[&str] = &["c", "h", "o", "cc", "cpp"];
-
-static ELIXIR_EXTENSIONS: &[&str] = &["ex", "exs"];
-
-static HTML_EXTENSIONS: &[&str] = &["html", "htm", "xhtml"];
-
-static PHP_EXTENSIONS: &[&str] = &["php"];
-
-#[cfg(feature = "tree-sitter-perl")]
-static PERL_EXTENSIONS: &[&str] = &["pm", "pl", "t"];
-
 impl SupportedLanguages {
     /// Returns the file extensions associated with the supported language.
-    ///
-    /// # Returns
-    /// A static slice of string slices representing the file extensions.
     pub fn file_extensions(&self) -> &[&str] {
+        self.support().syntax().extensions
+    }
+
+    pub(super) fn support(self) -> &'static dyn super::support::LanguageSupport {
+        use super::{queries, syntax::TreeSitter};
+
         match self {
-            SupportedLanguages::Rust => RUST_EXTENSIONS,
-            SupportedLanguages::Typescript => TYPESCRIPT_EXTENSIONS,
-            SupportedLanguages::Python => PYTHON_EXTENSIONS,
-            SupportedLanguages::Ruby => RUBY_EXTENSIONS,
-            SupportedLanguages::Javascript => JAVASCRIPT_EXTENSIONS,
-            SupportedLanguages::Java => JAVA_EXTENSIONS,
-            SupportedLanguages::Go => GO_EXTENSIONS,
-            SupportedLanguages::CSharp => C_SHARP_EXTENSIONS,
-            SupportedLanguages::Solidity => SOLIDITY_EXTENSIONS,
-            SupportedLanguages::C => C_EXTENSIONS,
-            SupportedLanguages::Cpp => CPP_EXTENSIONS,
-            SupportedLanguages::Elixir => ELIXIR_EXTENSIONS,
-            SupportedLanguages::HTML => HTML_EXTENSIONS,
-            SupportedLanguages::PHP => PHP_EXTENSIONS,
+            Self::Rust => &queries::rust::SUPPORT,
+            Self::Python => &queries::python::SUPPORT,
+            Self::Typescript => &queries::typescript::SUPPORT,
+            Self::Javascript => &queries::javascript::SUPPORT,
+            Self::Ruby => &queries::ruby::SUPPORT,
+            Self::Java => &queries::java::SUPPORT,
+            Self::Go => &queries::go::SUPPORT,
+            #[cfg(feature = "tree-sitter-c-sharp")]
+            Self::CSharp => &queries::csharp::SUPPORT,
+            Self::Solidity => &queries::solidity::SUPPORT,
+            #[cfg(feature = "tree-sitter-cobol")]
+            Self::Cobol => &super::cobol::Cobol,
+            Self::C => &TreeSitter {
+                grammar: || tree_sitter_c::LANGUAGE.into(),
+                extensions: &["c", "h", "o"],
+                queries: None,
+                omit: None,
+            },
+            Self::Cpp => &TreeSitter {
+                grammar: || tree_sitter_cpp::LANGUAGE.into(),
+                extensions: &["c", "h", "o", "cc", "cpp"],
+                queries: None,
+                omit: None,
+            },
+            #[cfg(feature = "tree-sitter-delphi")]
+            Self::Delphi => &queries::delphi::SUPPORT,
+            Self::Elixir => &TreeSitter {
+                grammar: || tree_sitter_elixir::LANGUAGE.into(),
+                extensions: &["ex", "exs"],
+                queries: None,
+                omit: None,
+            },
+            #[cfg(feature = "tree-sitter-oracle-forms")]
+            Self::OracleForms => &super::oracle_forms::OracleForms,
+            Self::HTML => &TreeSitter {
+                grammar: || tree_sitter_html::LANGUAGE.into(),
+                extensions: &["html", "htm", "xhtml"],
+                queries: None,
+                omit: None,
+            },
+            Self::PHP => &TreeSitter {
+                grammar: || tree_sitter_php::LANGUAGE_PHP.into(),
+                extensions: &["php"],
+                queries: None,
+                omit: None,
+            },
             #[cfg(feature = "tree-sitter-perl")]
-            SupportedLanguages::Perl => PERL_EXTENSIONS,
+            Self::Perl => &TreeSitter {
+                grammar: || ts_parser_perl::LANGUAGE.into(),
+                extensions: &["pm", "pl", "t"],
+                queries: None,
+                omit: None,
+            },
         }
     }
 }
 
 impl From<SupportedLanguages> for tree_sitter::Language {
-    /// Converts a `SupportedLanguages` enum to a `tree_sitter::Language` object.
-    ///
-    /// This implementation allows for the conversion of the supported languages to their respective
-    /// tree-sitter language objects, enabling accurate parsing and syntax analysis.
-    ///
-    /// # Parameters
-    /// - `val`: The `SupportedLanguages` enum value to be converted.
-    ///
-    /// # Returns
-    /// A `tree_sitter::Language` object corresponding to the provided `SupportedLanguages` enum
-    /// value.
-    fn from(val: SupportedLanguages) -> Self {
-        match val {
-            SupportedLanguages::Rust => tree_sitter_rust::LANGUAGE,
-            SupportedLanguages::Python => tree_sitter_python::LANGUAGE,
-            SupportedLanguages::Typescript => tree_sitter_typescript::LANGUAGE_TYPESCRIPT,
-            SupportedLanguages::Javascript => tree_sitter_javascript::LANGUAGE,
-            SupportedLanguages::Ruby => tree_sitter_ruby::LANGUAGE,
-            SupportedLanguages::Java => tree_sitter_java::LANGUAGE,
-            SupportedLanguages::Go => tree_sitter_go::LANGUAGE,
-            SupportedLanguages::CSharp => tree_sitter_c_sharp::LANGUAGE,
-            SupportedLanguages::Solidity => tree_sitter_solidity::LANGUAGE,
-            SupportedLanguages::C => tree_sitter_c::LANGUAGE,
-            SupportedLanguages::Cpp => tree_sitter_cpp::LANGUAGE,
-            SupportedLanguages::Elixir => tree_sitter_elixir::LANGUAGE,
-            SupportedLanguages::HTML => tree_sitter_html::LANGUAGE,
-            SupportedLanguages::PHP => tree_sitter_php::LANGUAGE_PHP,
-            #[cfg(feature = "tree-sitter-perl")]
-            SupportedLanguages::Perl => ts_parser_perl::LANGUAGE,
-        }
-        .into()
+    fn from(language: SupportedLanguages) -> Self {
+        (language.support().syntax().grammar)()
     }
 }
 
@@ -224,10 +214,6 @@ mod test {
             SupportedLanguages::from_str("java"),
             Ok(SupportedLanguages::Java)
         );
-        assert_eq!(
-            SupportedLanguages::from_str("c-sharp"),
-            Ok(SupportedLanguages::CSharp)
-        );
     }
 
     /// Tests the case-insensitive string conversion for `SupportedLanguages` with different casing.
@@ -245,10 +231,6 @@ mod test {
         assert_eq!(
             SupportedLanguages::from_str("Java"),
             Ok(SupportedLanguages::Java)
-        );
-        assert_eq!(
-            SupportedLanguages::from_str("C-Sharp"),
-            Ok(SupportedLanguages::CSharp)
         );
         assert_eq!(
             SupportedLanguages::from_str("C++"),
@@ -285,6 +267,20 @@ mod test {
             .parse("package Foo;\nsub bar { return 1 }\n1;\n", None)
             .expect("Perl source parses");
         assert!(!tree.root_node().has_error());
+    }
+
+    #[test]
+    fn c_sharp_aliases_require_the_grammar() {
+        for name in ["C-Sharp", "csharp", "C#", "c#"] {
+            let language = name.parse::<SupportedLanguages>();
+            #[cfg(feature = "tree-sitter-c-sharp")]
+            {
+                assert_eq!(language, Ok(SupportedLanguages::CSharp));
+                assert_eq!(SupportedLanguages::CSharp.file_extensions(), ["cs", "csx"]);
+            }
+            #[cfg(not(feature = "tree-sitter-c-sharp"))]
+            assert!(language.is_err());
+        }
     }
 
     #[test]

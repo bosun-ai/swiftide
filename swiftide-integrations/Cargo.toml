@@ -12,8 +12,8 @@ repository.workspace = true
 homepage.workspace = true
 
 [dependencies]
-swiftide-core = { path = "../swiftide-core", version = "0.34" }
-swiftide-macros = { path = "../swiftide-macros", version = "0.34" }
+swiftide-core = { path = "../swiftide-core", version = "0.35" }
+swiftide-macros = { path = "../swiftide-macros", version = "0.35" }
 
 anyhow = { workspace = true }
 async-trait = { workspace = true }
@@ -79,10 +79,14 @@ tree-sitter-javascript = { workspace = true, optional = true }
 tree-sitter-java = { workspace = true, optional = true }
 tree-sitter-go = { workspace = true, optional = true }
 tree-sitter-solidity = { workspace = true, optional = true }
+arborium-cobol = { version = "2.18.2", default-features = false, optional = true }
 tree-sitter-c = { workspace = true, optional = true }
 tree-sitter-cpp = { workspace = true, optional = true }
 tree-sitter-c-sharp = { workspace = true, optional = true }
+tree-sitter-delphi = { version = "0.2", default-features = false, optional = true }
 tree-sitter-elixir = { workspace = true, optional = true }
+tree-sitter-xml = { version = "0.7", default-features = false, optional = true }
+quick-xml = { version = "0.41", default-features = false, optional = true }
 tree-sitter-html = { workspace = true, optional = true }
 tree-sitter-php = { workspace = true, optional = true }
 ts-parser-perl = { workspace = true, optional = true }
@@ -190,7 +194,9 @@ pgvector = ["dep:sqlx", "dep:pgvector"]
 # when both ring and aws-lc-rs are compiled in. Before connecting over `rediss://`, Swiftide
 # installs aws-lc-rs as the process-wide provider if the application has not installed one.
 redis = ["dep:redis", "dep:rustls"]
+tree-sitter-c-sharp = ["tree-sitter", "dep:tree-sitter-c-sharp"]
 # Tree-sitter for code operations and chunking
+tree-sitter-oracle-forms = ["tree-sitter", "dep:tree-sitter-xml", "dep:quick-xml"]
 tree-sitter = [
   "dep:tree-sitter",
   "dep:tree-sitter-rust",
@@ -203,13 +209,14 @@ tree-sitter = [
   "dep:tree-sitter-solidity",
   "dep:tree-sitter-c",
   "dep:tree-sitter-cpp",
-  "dep:tree-sitter-c-sharp",
   "dep:tree-sitter-elixir",
   "dep:tree-sitter-html",
   "dep:tree-sitter-php",
 ]
+tree-sitter-cobol = ["tree-sitter", "dep:arborium-cobol"]
 # Perl grammar, opt-in as few users need it
 tree-sitter-perl = ["tree-sitter", "dep:ts-parser-perl"]
+tree-sitter-delphi = ["tree-sitter", "dep:tree-sitter-delphi"]
 # OpenAI for embedding and prompting
 openai = [
   "dep:async-openai",

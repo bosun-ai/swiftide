@@ -114,12 +114,16 @@ impl<
         // Make sure the debug log is a concise one line
 
         let mut builder = ChatCompletionResponse::builder()
-            .maybe_message(
-                response
-                    .choices
-                    .first()
-                    .and_then(|choice| choice.message.content.clone()),
-            )
+            .maybe_message(response.choices.first().and_then(|choice| {
+                choice
+                    .message
+                    .content
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| choice.message.refusal.as_deref().filter(|s| !s.is_empty()))
+                    .or(choice.message.content.as_deref())
+                    .map(ToOwned::to_owned)
+            }))
             .maybe_tool_calls(
                 response
                     .choices
@@ -2073,5 +2077,53 @@ data: [DONE]\n\n";
         // give spawned task a tick
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         assert_eq!(hits.load(Ordering::SeqCst), 1);
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn test_complete_surfaces_refusal_when_content_is_null() {
+        let mock_server = MockServer::start().await;
+
+        Mock::given(method("POST"))
+            .and(path("/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": "chatcmpl-refusal",
+                "object": "chat.completion",
+                "created": 1,
+                "model": "gpt-4o",
+                "choices": [{
+                    "index": 0,
+                    "message": {
+                        "role": "assistant",
+                        "content": null,
+                        "refusal": "I cannot assist with that.",
+                        "annotations": []
+                    },
+                    "finish_reason": "stop"
+                }],
+                "usage": {
+                    "prompt_tokens": 2,
+                    "completion_tokens": 5,
+                    "total_tokens": 7
+                }
+            })))
+            .mount(&mock_server)
+            .await;
+
+        let config = async_openai::config::OpenAIConfig::new().with_api_base(mock_server.uri());
+        let async_openai = async_openai::Client::with_config(config);
+
+        let openai = OpenAI::builder()
+            .client(async_openai)
+            .default_prompt_model("gpt-4o")
+            .build()
+            .unwrap();
+
+        let req = ChatCompletionRequest::builder()
+            .messages(vec![ChatMessage::User("Do something disallowed".into())])
+            .build()
+            .unwrap();
+
+        let resp = openai.complete(&req).await.unwrap();
+        assert_eq!(resp.message(), Some("I cannot assist with that."));
     }
 }

@@ -1,9 +1,15 @@
 //! Chunking code with tree-sitter and various tools
+#[cfg(feature = "tree-sitter-cobol")]
+mod cobol;
 mod code_tree;
+#[cfg(feature = "tree-sitter-oracle-forms")]
+pub mod oracle_forms;
 mod outliner;
 mod queries;
 mod splitter;
+mod support;
 mod supported_languages;
+mod syntax;
 
 pub use code_tree::{CodeParser, CodeTree, ReferencesAndDefinitions};
 pub use outliner::{CodeOutliner, CodeOutlinerBuilder};

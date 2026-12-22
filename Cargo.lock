@@ -168,6 +168,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "arborium-cobol"
+version = "2.18.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f5f4f892443d18dfe484cb58e4365fc6e544e5372a1d48c8d6582f52dfabfc57"
+dependencies = [
+ "arborium-sysroot",
+ "cc",
+ "tree-sitter-language",
+]
+
+[[package]]
+name = "arborium-sysroot"
+version = "2.18.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ddd9d120dd5df8b918cd96676a88f1233a66f10687d415b69f70b3396acddddf"
+dependencies = [
+ "cc",
+ "dlmalloc",
+]
+
+[[package]]
 name = "arc-swap"
 version = "1.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -675,7 +696,7 @@ dependencies = [
 
 [[package]]
 name = "ask-your-codebase"
-version = "0.34.1"
+version = "0.35.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1588,7 +1609,7 @@ checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
 name = "benchmarks"
-version = "0.34.1"
+version = "0.35.0"
 dependencies = [
  "anyhow",
  "criterion",
@@ -3576,6 +3597,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "dlmalloc"
+version = "0.2.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ad5208a115eaba24916f7456929832e310a81518c641f93fee4f89aa93aa3675"
+dependencies = [
+ "cfg-if",
+ "libc",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "docker_credential"
 version = "1.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3588,7 +3620,7 @@ dependencies = [
 
 [[package]]
 name = "docs-qa"
-version = "0.34.1"
+version = "0.35.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -8507,7 +8539,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "release-notes-agent"
-version = "0.34.1"
+version = "0.35.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -9107,9 +9139,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.154"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "foldhash 0.2.0",
  "indexmap 2.14.2",
@@ -10216,7 +10248,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "swiftide"
-version = "0.34.1"
+version = "0.35.0"
 dependencies = [
  "anyhow",
  "arrow-array 58.4.0",
@@ -10249,7 +10281,7 @@ dependencies = [
 
 [[package]]
 name = "swiftide-agents"
-version = "0.34.1"
+version = "0.35.0"
 dependencies = [
  "anyhow",
  "async-openai",
@@ -10286,7 +10318,7 @@ dependencies = [
 
 [[package]]
 name = "swiftide-agents-contrib"
-version = "0.34.1"
+version = "0.35.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -10311,7 +10343,7 @@ dependencies = [
 
 [[package]]
 name = "swiftide-core"
-version = "0.34.1"
+version = "0.35.0"
 dependencies = [
  "anyhow",
  "async-openai",
@@ -10345,7 +10377,7 @@ dependencies = [
 
 [[package]]
 name = "swiftide-examples"
-version = "0.34.1"
+version = "0.35.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -10369,7 +10401,7 @@ dependencies = [
 
 [[package]]
 name = "swiftide-indexing"
-version = "0.34.1"
+version = "0.35.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -10400,9 +10432,10 @@ dependencies = [
 
 [[package]]
 name = "swiftide-integrations"
-version = "0.34.1"
+version = "0.35.0"
 dependencies = [
  "anyhow",
+ "arborium-cobol",
  "arrow-array 58.4.0",
  "arrow-array 59.3.3",
  "async-anthropic",
@@ -10439,6 +10472,7 @@ dependencies = [
  "pgvector",
  "pretty_assertions",
  "qdrant-client",
+ "quick-xml",
  "rdkafka",
  "redb",
  "redis",
@@ -10474,6 +10508,7 @@ dependencies = [
  "tree-sitter-c",
  "tree-sitter-c-sharp",
  "tree-sitter-cpp",
+ "tree-sitter-delphi",
  "tree-sitter-elixir",
  "tree-sitter-go",
  "tree-sitter-html",
@@ -10485,6 +10520,7 @@ dependencies = [
  "tree-sitter-rust",
  "tree-sitter-solidity",
  "tree-sitter-typescript",
+ "tree-sitter-xml",
  "ts-parser-perl",
  "uuid",
  "wiremock",
@@ -10492,7 +10528,7 @@ dependencies = [
 
 [[package]]
 name = "swiftide-langfuse"
-version = "0.34.1"
+version = "0.35.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -10515,7 +10551,7 @@ dependencies = [
 
 [[package]]
 name = "swiftide-macros"
-version = "0.34.1"
+version = "0.35.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -10539,7 +10575,7 @@ dependencies = [
 
 [[package]]
 name = "swiftide-query"
-version = "0.34.1"
+version = "0.35.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -10558,7 +10594,7 @@ dependencies = [
 
 [[package]]
 name = "swiftide-tasks"
-version = "0.34.1"
+version = "0.35.0"
 dependencies = [
  "async-trait",
  "dyn-clone",
@@ -10573,7 +10609,7 @@ dependencies = [
 
 [[package]]
 name = "swiftide-test-utils"
-version = "0.34.1"
+version = "0.35.0"
 dependencies = [
  "async-openai",
  "serde",
@@ -11501,6 +11537,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "tree-sitter-delphi"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "59bbde278e94e3df0cbeaf42da150c7c9d425a96022c3e01dc807afced7d2e47"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
+
+[[package]]
 name = "tree-sitter-elixir"
 version = "0.3.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -11611,6 +11657,16 @@ name = "tree-sitter-typescript"
 version = "0.23.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6c5f76ed8d947a75cc446d5fccd8b602ebf0cde64ccf2ffa434d873d7a575eff"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
+
+[[package]]
+name = "tree-sitter-xml"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e670041f591d994f54d597ddcd8f4ebc930e282c4c76a42268743b71f0c8b6b3"
 dependencies = [
  "cc",
  "tree-sitter-language",
@@ -12486,7 +12542,7 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
 name = "workspace-architect"
-version = "0.34.1"
+version = "0.35.0"
 dependencies = [
  "anyhow",
  "cargo_metadata",

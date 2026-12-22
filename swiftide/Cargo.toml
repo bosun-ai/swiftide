@@ -25,15 +25,15 @@ include = [
 document-features = { workspace = true }
 
 # Local dependencies
-swiftide-core = { path = "../swiftide-core", version = "0.34" }
-swiftide-integrations = { path = "../swiftide-integrations", version = "0.34" }
-swiftide-indexing = { path = "../swiftide-indexing", version = "0.34" }
-swiftide-query = { path = "../swiftide-query", version = "0.34" }
-swiftide-tasks = { path = "../swiftide-tasks", version = "0.34", optional = true }
-swiftide-agents = { path = "../swiftide-agents", version = "0.34", optional = true }
-swiftide-agents-contrib = { path = "../swiftide-agents-contrib", version = "0.34", default-features = false, optional = true }
-swiftide-macros = { path = "../swiftide-macros", version = "0.34", optional = true }
-swiftide-langfuse = { path = "../swiftide-langfuse", version = "0.34", optional = true }
+swiftide-core = { path = "../swiftide-core", version = "0.35" }
+swiftide-integrations = { path = "../swiftide-integrations", version = "0.35" }
+swiftide-indexing = { path = "../swiftide-indexing", version = "0.35" }
+swiftide-query = { path = "../swiftide-query", version = "0.35" }
+swiftide-tasks = { path = "../swiftide-tasks", version = "0.35", optional = true }
+swiftide-agents = { path = "../swiftide-agents", version = "0.35", optional = true }
+swiftide-agents-contrib = { path = "../swiftide-agents-contrib", version = "0.35", default-features = false, optional = true }
+swiftide-macros = { path = "../swiftide-macros", version = "0.35", optional = true }
+swiftide-langfuse = { path = "../swiftide-langfuse", version = "0.35", optional = true }
 
 # Re-exports for macros and ease of use
 anyhow.workspace = true
@@ -52,7 +52,7 @@ macros = ["dep:swiftide-macros"]
 all = [
   "qdrant",
   "redis",
-  "tree-sitter",
+  "tree-sitter-c-sharp",
   "openai",
   "mistral",
   "fastembed",
@@ -82,14 +82,25 @@ pgvector = ["swiftide-integrations/pgvector"]
 ## Enables Redis as an indexing cache and storage
 redis = ["swiftide-integrations/redis"]
 
+## C# support for .cs and .csx files
+tree-sitter-c-sharp = ["tree-sitter", "swiftide-integrations/tree-sitter-c-sharp"]
+
 ## Tree-sitter for various code transformers
 tree-sitter = [
   "swiftide-integrations/tree-sitter",
   "swiftide-indexing/tree-sitter",
 ]
+## COBOL programs and copybooks
+tree-sitter-cobol = ["tree-sitter", "swiftide-integrations/tree-sitter-cobol"]
+
+## Oracle Forms XML exports, PLD libraries and FRM50 text object names
+tree-sitter-oracle-forms = ["tree-sitter", "swiftide-integrations/tree-sitter-oracle-forms"]
 
 ## Adds Perl to the tree-sitter languages
 tree-sitter-perl = ["tree-sitter", "swiftide-integrations/tree-sitter-perl"]
+
+## Delphi units, packages and programs
+tree-sitter-delphi = ["tree-sitter", "swiftide-integrations/tree-sitter-delphi"]
 
 ## OpenAI
 openai = ["swiftide-integrations/openai"]

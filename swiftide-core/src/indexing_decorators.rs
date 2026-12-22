@@ -155,8 +155,9 @@ impl<P: SimplePrompt + Clone> SimplePrompt for LanguageModelWithBackOff<P> {
 
 #[async_trait]
 impl<P: EmbeddingModel + Clone> EmbeddingModel for LanguageModelWithBackOff<P> {
+    /// Each attempt sends its own copy of `input`, as the inner model consumes it.
     async fn embed(&self, input: Vec<String>) -> Result<Embeddings, LanguageModelError> {
-        self.inner.embed(input).await
+        self.retry(|| self.inner.embed(input.clone())).await
     }
 
     fn name(&self) -> &'static str {
@@ -209,6 +210,65 @@ mod tests {
         ContextLengthExceeded,
     }
 
+    impl MockErrorType {
+        fn error(self) -> LanguageModelError {
+            match self {
+                MockErrorType::Transient => LanguageModelError::TransientError(Box::new(
+                    std::io::Error::new(std::io::ErrorKind::ConnectionReset, "Transient error"),
+                )),
+                MockErrorType::Permanent => LanguageModelError::PermanentError(Box::new(
+                    std::io::Error::new(std::io::ErrorKind::InvalidData, "Permanent error"),
+                )),
+                MockErrorType::ContextLengthExceeded => {
+                    LanguageModelError::ContextLengthExceeded(Box::new(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        "Context length exceeded",
+                    )))
+                }
+            }
+        }
+    }
+
+    /// Fails its first `should_fail_count` calls, then embeds every input as `[len]`.
+    /// Records the input of every attempt.
+    #[derive(Debug, Clone)]
+    struct MockEmbeddingModel {
+        received_inputs: Arc<std::sync::Mutex<Vec<Vec<String>>>>,
+        should_fail_count: usize,
+        error_type: MockErrorType,
+    }
+
+    impl MockEmbeddingModel {
+        fn failing(should_fail_count: usize, error_type: MockErrorType) -> Self {
+            Self {
+                received_inputs: Arc::default(),
+                should_fail_count,
+                error_type,
+            }
+        }
+
+        fn attempts(&self) -> Vec<Vec<String>> {
+            self.received_inputs.lock().unwrap().clone()
+        }
+    }
+
+    #[async_trait]
+    impl EmbeddingModel for MockEmbeddingModel {
+        async fn embed(&self, input: Vec<String>) -> Result<Embeddings, LanguageModelError> {
+            let mut received_inputs = self.received_inputs.lock().unwrap();
+            let attempt = received_inputs.len();
+            #[allow(clippy::cast_precision_loss)]
+            let embeddings = input.iter().map(|text| vec![text.len() as f32]).collect();
+            received_inputs.push(input);
+
+            if attempt < self.should_fail_count {
+                Err(self.error_type.error())
+            } else {
+                Ok(embeddings)
+            }
+        }
+    }
+
     #[derive(Clone)]
     struct MockChatCompletion {
         call_count: Arc<AtomicUsize>,
@@ -225,20 +285,7 @@ mod tests {
             let count = self.call_count.fetch_add(1, Ordering::SeqCst);
 
             if count < self.should_fail_count {
-                match self.error_type {
-                    MockErrorType::Transient => Err(LanguageModelError::TransientError(Box::new(
-                        std::io::Error::new(std::io::ErrorKind::ConnectionReset, "Transient error"),
-                    ))),
-                    MockErrorType::Permanent => Err(LanguageModelError::PermanentError(Box::new(
-                        std::io::Error::new(std::io::ErrorKind::InvalidData, "Permanent error"),
-                    ))),
-                    MockErrorType::ContextLengthExceeded => Err(
-                        LanguageModelError::ContextLengthExceeded(Box::new(std::io::Error::new(
-                            std::io::ErrorKind::InvalidInput,
-                            "Context length exceeded",
-                        ))),
-                    ),
-                }
+                Err(self.error_type.error())
             } else {
                 Ok(ChatCompletionResponse {
                     id: Uuid::new_v4(),
@@ -257,20 +304,7 @@ mod tests {
             let count = self.call_count.fetch_add(1, Ordering::SeqCst);
 
             if count < self.should_fail_count {
-                match self.error_type {
-                    MockErrorType::Transient => Err(LanguageModelError::TransientError(Box::new(
-                        std::io::Error::new(std::io::ErrorKind::ConnectionReset, "Transient error"),
-                    ))),
-                    MockErrorType::Permanent => Err(LanguageModelError::PermanentError(Box::new(
-                        std::io::Error::new(std::io::ErrorKind::InvalidData, "Permanent error"),
-                    ))),
-                    MockErrorType::ContextLengthExceeded => Err(
-                        LanguageModelError::ContextLengthExceeded(Box::new(std::io::Error::new(
-                            std::io::ErrorKind::InvalidInput,
-                            "Context length exceeded",
-                        ))),
-                    ),
-                }
+                Err(self.error_type.error())
             } else {
                 Ok("Success response".to_string())
             }
@@ -455,6 +489,73 @@ mod tests {
             Err(LanguageModelError::ContextLengthExceeded(_)) => {} // Expected
             _ => panic!("Expected ContextLengthExceeded, got {result:?}"),
         }
+    }
+
+    fn texts_to_embed() -> Vec<String> {
+        vec!["first chunk".to_string(), "second".to_string()]
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_embedding_is_retried_after_transient_errors_with_the_same_input() {
+        let mock_embed = MockEmbeddingModel::failing(2, MockErrorType::Transient);
+        let model_with_backoff =
+            LanguageModelWithBackOff::new(mock_embed.clone(), BackoffConfiguration::default());
+
+        let result = model_with_backoff.embed(texts_to_embed()).await;
+
+        assert_eq!(result.unwrap(), vec![vec![11.0], vec![6.0]]);
+        assert_eq!(mock_embed.attempts(), vec![texts_to_embed(); 3]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_embedding_is_not_retried_after_permanent_errors() {
+        let mock_embed = MockEmbeddingModel::failing(1, MockErrorType::Permanent);
+        let model_with_backoff =
+            LanguageModelWithBackOff::new(mock_embed.clone(), BackoffConfiguration::default());
+
+        let result = model_with_backoff.embed(texts_to_embed()).await;
+
+        assert!(matches!(result, Err(LanguageModelError::PermanentError(_))));
+        assert_eq!(mock_embed.attempts().len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_embedding_is_not_retried_when_context_length_is_exceeded() {
+        let mock_embed = MockEmbeddingModel::failing(1, MockErrorType::ContextLengthExceeded);
+        let model_with_backoff =
+            LanguageModelWithBackOff::new(mock_embed.clone(), BackoffConfiguration::default());
+
+        let result = model_with_backoff.embed(texts_to_embed()).await;
+
+        assert!(matches!(
+            result,
+            Err(LanguageModelError::ContextLengthExceeded(_))
+        ));
+        assert_eq!(mock_embed.attempts().len(), 1);
+    }
+
+    // Real time: the backoff measures its time budget with the system clock.
+    #[tokio::test]
+    async fn test_embedding_gives_up_once_the_backoff_time_budget_is_spent() {
+        let mock_embed = MockEmbeddingModel::failing(usize::MAX, MockErrorType::Transient);
+        // One retry after a second; a second retry would exceed the elapsed time budget.
+        let config = BackoffConfiguration {
+            initial_interval_sec: 1,
+            multiplier: 1.0,
+            randomization_factor: 0.0,
+            max_elapsed_time_sec: 2,
+        };
+        let model_with_backoff = LanguageModelWithBackOff::new(mock_embed.clone(), config);
+
+        let result = model_with_backoff.embed(texts_to_embed()).await;
+
+        assert!(matches!(result, Err(LanguageModelError::TransientError(_))));
+        let attempts = mock_embed.attempts().len();
+        assert!(attempts >= 2, "expected at least one retry, got {attempts}");
+        assert!(
+            attempts <= 3,
+            "expected the time budget to stop retries, got {attempts}"
+        );
     }
 
     /// Level and fields of every event emitted by this crate on the current thread.
