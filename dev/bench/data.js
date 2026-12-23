@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797610059918,
+  "lastUpdate": 1798031218324,
   "repoUrl": "https://github.com/bosun-ai/swiftide",
   "entries": {
     "Rust Benchmark": [
@@ -40907,6 +40907,114 @@ window.BENCHMARK_DATA = {
             "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
             "value": 2101456,
             "range": "± 2030",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "157630444+bosun-ai[bot]@users.noreply.github.com",
+            "name": "bosun-ai[bot]",
+            "username": "bosun-ai[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "fc794c122bb94e5a9bbc336eb4cf36855221f496",
+          "message": "fix(deps): update rustix to 1.1.6 to resolve xattr unsoundness (#1293)\n\nUpdates `rustix` from `1.1.5` to `1.1.6` to fix xattr functions marking\nunwritten bytes initialized\n([RUSTSEC-2026-0486](https://rustsec.org/advisories/RUSTSEC-2026-0486.html),\n[GHSA-jh2m-fhpj-3vr7](https://github.com/advisories/GHSA-jh2m-fhpj-3vr7)).\n\nOnly the version and checksum in `Cargo.lock` change; all other\npackages, dependency edges, advisory exclusions, and test coverage\nremain unchanged.\n\n### Verification\n- Recorded `cargo deny --all-features --locked check` results:\nadvisories, bans, licenses, and sources passed before and after.\nStructured comparison confirms RUSTSEC-2026-0486 disappeared with no new\nfindings; the remaining arrow-data advisory is addressed separately in\n[PR #1244](https://github.com/bosun-ai/swiftide/pull/1244).\n- Recorded locked, all-feature tests passed: `swiftide-indexing` (60\ntests + 4 doctests) and `swiftide-core` (109 tests + 4 doctests; 3\nexisting doctests ignored). Indexing Clippy with warnings denied and\n`git diff --check master` passed. Full workspace tests were not run.\n\n<!-- bosun-change-map -->\n<picture>\n<source media=\"(max-width: 600px) and (prefers-color-scheme: dark)\"\nsrcset=\"https://cdn.bosun.ai/api/public/v1/change-maps/uF03ZiSvRIu6cnAAXyvVxBGNV2Y36Ur7kDkAS1rnrNU/f6fac4d1ecfd6a6f/headline-narrow-dark.svg\">\n<source media=\"(max-width: 600px)\"\nsrcset=\"https://cdn.bosun.ai/api/public/v1/change-maps/uF03ZiSvRIu6cnAAXyvVxBGNV2Y36Ur7kDkAS1rnrNU/f6fac4d1ecfd6a6f/headline-narrow-light.svg\">\n<source media=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://cdn.bosun.ai/api/public/v1/change-maps/uF03ZiSvRIu6cnAAXyvVxBGNV2Y36Ur7kDkAS1rnrNU/f6fac4d1ecfd6a6f/headline-dark.svg\">\n<img alt=\"Change map: Prevent xattr unsoundness by updating rustix.\"\nsrc=\"https://cdn.bosun.ai/api/public/v1/change-maps/uF03ZiSvRIu6cnAAXyvVxBGNV2Y36Ur7kDkAS1rnrNU/f6fac4d1ecfd6a6f/headline-light.svg\">\n</picture>\n\n[Open the change map in\nBosun](https://app.bosun.ai/task-runs/ec83e1be-14ae-4a4c-a232-d5257ef2cf2f?view=change-map)\n\n<details><summary>All components</summary>\n\n<picture>\n<source media=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://cdn.bosun.ai/api/public/v1/change-maps/uF03ZiSvRIu6cnAAXyvVxBGNV2Y36Ur7kDkAS1rnrNU/f6fac4d1ecfd6a6f/overview-dark.svg\">\n<img alt=\"Change map: 0 added, 1 changed, 0 removed\"\nsrc=\"https://cdn.bosun.ai/api/public/v1/change-maps/uF03ZiSvRIu6cnAAXyvVxBGNV2Y36Ur7kDkAS1rnrNU/f6fac4d1ecfd6a6f/overview-light.svg\">\n</picture>\n\n</details>\n\n<!-- bosun-task-run -->\nCreated by Bosun task run:\n[ec83e1be-14ae-4a4c-a232-d5257ef2cf2f](https://app.bosun.ai/task-runs/ec83e1be-14ae-4a4c-a232-d5257ef2cf2f).\n\n---\n\n_This pull request is created by **bosun**, a code maintenance\nautomation platform. For more information, visit\n[bosun.ai](https://bosun.ai)._\n\n---------\n\nCo-authored-by: Bosun <bot@bosun.ai>",
+          "timestamp": "2026-12-23T13:57:36+01:00",
+          "tree_id": "388bfc43a53a893423c1f78dcbd26e7402a7107a",
+          "url": "https://github.com/bosun-ai/swiftide/commit/fc794c122bb94e5a9bbc336eb4cf36855221f496"
+        },
+        "date": 1798031216462,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "load_1",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "load_10",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "run_local_pipeline",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redis",
+            "value": 518087,
+            "range": "± 18103",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redb",
+            "value": 145564,
+            "range": "± 4622",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/8",
+            "value": 1492,
+            "range": "± 1674",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/32",
+            "value": 5571,
+            "range": "± 5604",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/128",
+            "value": 22037,
+            "range": "± 20361",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/2",
+            "value": 4132007,
+            "range": "± 25377",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/2",
+            "value": 2078209,
+            "range": "± 6072",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/8",
+            "value": 16556464,
+            "range": "± 83709",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/8",
+            "value": 2082678,
+            "range": "± 4348",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/32",
+            "value": 66267953,
+            "range": "± 240189",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
+            "value": 2096380,
+            "range": "± 6141",
             "unit": "ns/iter"
           }
         ]
