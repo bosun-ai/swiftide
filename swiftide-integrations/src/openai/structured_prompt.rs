@@ -18,6 +18,8 @@ use swiftide_core::{
     util::debug_long_utf8,
 };
 
+use async_openai::types::responses::{OutputItem, OutputMessageContent, Response};
+
 use super::responses_api::{
     build_responses_request_from_prompt_with_schema, response_to_chat_completion,
 };
@@ -189,12 +191,27 @@ impl<
             build_responses_request_from_prompt_with_schema(self, prompt_text, schema_value)?;
 
         let body = request_body_with_extra_body(&create_request, &self.default_options.extra_body)?;
-        let response = self
+        let response: Response = self
             .client
             .responses()
             .create_byot(body)
             .await
             .map_err(openai_error_to_language_model_error)?;
+
+        let refusal = response
+            .output
+            .iter()
+            .filter_map(|item| match item {
+                OutputItem::Message(message) => Some(&message.content),
+                _ => None,
+            })
+            .flatten()
+            .find_map(|part| match part {
+                OutputMessageContent::Refusal(part) if !part.refusal.is_empty() => {
+                    Some(part.refusal.clone())
+                }
+                _ => None,
+            });
 
         let mut completion = response_to_chat_completion(response)?;
 
@@ -204,6 +221,12 @@ impl<
             Some(&create_request),
             Some(&completion),
         );
+
+        if let Some(refusal) = refusal {
+            return Err(LanguageModelError::PermanentError(
+                format!("Model refused request: {refusal}").into(),
+            ));
+        }
 
         let message = completion.message.take().ok_or_else(|| {
             LanguageModelError::PermanentError("Expected content in response".into())
@@ -641,5 +664,48 @@ mod tests {
                 .expect("timed out waiting for usage callback")
                 .expect("usage channel closed without reporting usage");
         assert_eq!(reported_total_tokens, 12);
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn test_structured_prompt_via_responses_api_surfaces_refusal_error() {
+        let mock_server = MockServer::start().await;
+
+        Mock::given(method("POST"))
+            .and(path("/responses"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "created_at": 0,
+                "id": "resp_refusal",
+                "model": "gpt-4.1",
+                "object": "response",
+                "status": "completed",
+                "output": [{
+                    "id": "msg_refusal",
+                    "type": "message",
+                    "role": "assistant",
+                    "status": "completed",
+                    "content": [{"type": "refusal", "refusal": "I cannot assist with that."}]
+                }]
+            })))
+            .mount(&mock_server)
+            .await;
+
+        let config = OpenAIConfig::new().with_api_base(mock_server.uri());
+        let openai = OpenAI::builder()
+            .client(Client::with_config(config))
+            .default_prompt_model("gpt-4.1")
+            .use_responses_api(true)
+            .build()
+            .unwrap();
+
+        let err = openai
+            .structured_prompt_dyn("test".into(), schema_for!(SimpleOutput))
+            .await
+            .unwrap_err();
+
+        assert!(
+            err.to_string()
+                .contains("Model refused request: I cannot assist with that."),
+            "expected refusal text in error, got: {err}"
+        );
     }
 }
