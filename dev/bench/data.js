@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798036048632,
+  "lastUpdate": 1798047803399,
   "repoUrl": "https://github.com/bosun-ai/swiftide",
   "entries": {
     "Rust Benchmark": [
@@ -41123,6 +41123,114 @@ window.BENCHMARK_DATA = {
             "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
             "value": 2102760,
             "range": "± 2025",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "155570396+SwabbieBosun@users.noreply.github.com",
+            "name": "Swabbie (Bosun)",
+            "username": "SwabbieBosun"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "3c225ade09f3f850da6b3e6b8adb8b2102b63802",
+          "message": "chore: release v0.35.1 (#1289)\n\n## 🤖 New release\n\n* `swiftide-core`: 0.35.0 -> 0.35.1 (✓ API compatible changes)\n* `swiftide-macros`: 0.35.0 -> 0.35.1\n* `swiftide-indexing`: 0.35.0 -> 0.35.1\n* `swiftide-tasks`: 0.35.0 -> 0.35.1\n* `swiftide-agents`: 0.35.0 -> 0.35.1\n* `swiftide-agents-contrib`: 0.35.0 -> 0.35.1\n* `swiftide-integrations`: 0.35.0 -> 0.35.1 (✓ API compatible changes)\n* `swiftide-langfuse`: 0.35.0 -> 0.35.1\n* `swiftide-query`: 0.35.0 -> 0.35.1\n* `swiftide`: 0.35.0 -> 0.35.1 (✓ API compatible changes)\n\n<details><summary><i><b>Changelog</b></i></summary><p>\n\n\n\n\n\n\n\n\n\n\n## `swiftide`\n\n<blockquote>\n\n##\n[0.35.1](https://github.com/bosun-ai/swiftide/compare/v0.35.0...v0.35.1)\n- 2026-12-23\n\n### Bug fixes\n\n-\n[d717a45](https://github.com/bosun-ai/swiftide/commit/d717a45dbe4235ab02bd82001687e6ce93adbe2e)\n*(core)* Retry transient embedding failures in LanguageModelWithBackOff\n([#1288](https://github.com/bosun-ai/swiftide/pull/1288))\n\n-\n[d219ad2](https://github.com/bosun-ai/swiftide/commit/d219ad2830828b7732586edf67853c57be048713)\n*(integrations)* Keep syntax leaves larger than max_bytes in\nCodeSplitter ([#1278](https://github.com/bosun-ai/swiftide/pull/1278))\n\n-\n[89bb26d](https://github.com/bosun-ai/swiftide/commit/89bb26d8c0384b60bd7abb7030bbec79d56bddf2)\n*(openai)* Order embeddings by their input index\n([#1285](https://github.com/bosun-ai/swiftide/pull/1285))\n\n-\n[aeb05e9](https://github.com/bosun-ai/swiftide/commit/aeb05e98c7a9f3f0ff7609dc839d01978037fac5)\n*(openai)* Surface model refusal in chat completions and prompts\n([#1287](https://github.com/bosun-ai/swiftide/pull/1287))\n\n\n**Full Changelog**:\nhttps://github.com/bosun-ai/swiftide/compare/0.35.0...0.35.1\n</blockquote>\n\n\n</p></details>\n\n---\nThis PR was generated with\n[release-plz](https://github.com/release-plz/release-plz/).",
+          "timestamp": "2026-12-23T18:32:29+01:00",
+          "tree_id": "957c2c02604c9874c5d8ccd6351a8fe66fde812d",
+          "url": "https://github.com/bosun-ai/swiftide/commit/3c225ade09f3f850da6b3e6b8adb8b2102b63802"
+        },
+        "date": 1798047800754,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "load_1",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "load_10",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "run_local_pipeline",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redis",
+            "value": 664815,
+            "range": "± 29849",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redb",
+            "value": 183897,
+            "range": "± 1895",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/8",
+            "value": 1513,
+            "range": "± 1623",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/32",
+            "value": 5506,
+            "range": "± 6188",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/128",
+            "value": 21346,
+            "range": "± 21488",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/2",
+            "value": 4152090,
+            "range": "± 23486",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/2",
+            "value": 2082828,
+            "range": "± 8559",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/8",
+            "value": 16590427,
+            "range": "± 93044",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/8",
+            "value": 2088793,
+            "range": "± 2754",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/32",
+            "value": 66401492,
+            "range": "± 281130",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
+            "value": 2103567,
+            "range": "± 4361",
             "unit": "ns/iter"
           }
         ]
