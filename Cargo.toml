@@ -138,7 +138,7 @@ async-anthropic = { version = "0.7.0", default-features = false }
 duckdb = { version = "1.10505", default-features = false }
 libduckdb-sys = { version = "1.10505", default-features = false }
 metrics = { version = "0.24", default-features = false }
-tiktoken-rs = { version = "0.9", default-features = false }
+tiktoken-rs = { version = "0.12", default-features = false }
 # Testing
 test-log = { version = "0.2" }
 testcontainers = { version = "0.27", features = ["http_wait"] }
