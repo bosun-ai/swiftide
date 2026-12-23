@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798031218324,
+  "lastUpdate": 1798036048632,
   "repoUrl": "https://github.com/bosun-ai/swiftide",
   "entries": {
     "Rust Benchmark": [
@@ -41015,6 +41015,114 @@ window.BENCHMARK_DATA = {
             "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
             "value": 2096380,
             "range": "± 6141",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "159508954+v3rysp3d@users.noreply.github.com",
+            "name": "v3rysp3d",
+            "username": "v3rysp3d"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d219ad2830828b7732586edf67853c57be048713",
+          "message": "fix(integrations): keep syntax leaves larger than max_bytes in CodeSplitter (#1278)\n\n## Problem\n\n`CodeSplitter::chunk_node` recurses into a child node when that child is\nlarger than `max_bytes`. A syntax leaf (a long comment, string literal\nor docstring) has no children, so the recursion loops over nothing and\nreturns only the pending chunk. The leaf text, and the whitespace before\nit, never reaches any chunk. `ChunkCode` therefore indexes files with\nthat text missing, with no error or warning.\n\n## Fix\n\nAt the top of `chunk_node`, a node without children appends\n`source[last_end..end_byte]` and goes through a new `split_by_bytes`. It\ncuts the text into pieces of at most `max_bytes`, backing up to a UTF-8\nchar boundary. A single character wider than `max_bytes` is kept whole\ninstead of looping. The last piece is returned as the trailing chunk, so\nfollowing siblings keep appending to it and the usual `min_bytes` check\nstill applies.\n\nI chose byte splitting over keeping the oversized leaf as one chunk\nbecause `chunk_size` is documented as the maximum size of a chunk, and\ndownstream embedding and prompt steps depend on that. The syntax-aware\nsplitting is unchanged for everything that has children. A leaf of\nexactly `max_bytes` stays a single piece.\n\n## Tests\n\n- `test_leaf_larger_than_max_bytes_is_not_dropped`: Python source with a\ncomment longer than `chunk_size(40)` that contains multibyte characters.\nEvery chunk is at most 40 bytes and the chunks concatenate to the input.\nIt fails before the change (the comment is missing from the output) and\npasses after.\n- `test_whitespace_only_text`: a whitespace-only file still gives no\nchunks, as before (the new leaf path skips text that is only\nwhitespace).\n- `test_split_by_bytes_boundaries`: exactly `max_bytes`, one byte over,\na split that would land inside a multibyte char, and a char wider than\n`max_bytes`.\n\nRan locally: `cargo test -p swiftide-integrations --features tree-sitter\n--lib treesitter` (42 passed), `cargo +nightly fmt --all -- --check`,\nand `cargo clippy -p swiftide-integrations --features tree-sitter\n--all-targets` with `-Dwarnings`.\n\nAI disclosure: this PR was written primarily with Claude Code (an AI\ncoding agent): it found the bug, wrote the fix, the tests and this\ndescription, and ran the checks above locally.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\nhttps://claude.ai/code/session_017NHkLnMNRgnXiUGNVTxkBy\n\n\n<!-- This is an auto-generated comment: release notes by coderabbit.ai\n-->\n<!-- coderabbit-ai-generated:v1 -->\n\n## Summary by CodeRabbit\n\n* **Bug Fixes**\n* Improved code splitting so long comments, strings, and other oversized\ntext are retained rather than omitted.\n* Oversized text is divided into smaller pieces without breaking\ncharacters, including multibyte text.\n* Minimum-size handling avoids emitting undersized intermediate pieces\nwhile retaining trailing text.\n  * Whitespace-only text no longer produces empty chunks.\n* When parsing encounters errors, the full source is preserved as a\nsingle range.\n<!-- end of auto-generated comment: release notes by coderabbit.ai -->\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-23T15:17:01+01:00",
+          "tree_id": "7c3855da38b2334fd296ec738d7f94550c80be64",
+          "url": "https://github.com/bosun-ai/swiftide/commit/d219ad2830828b7732586edf67853c57be048713"
+        },
+        "date": 1798036046080,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "load_1",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "load_10",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "run_local_pipeline",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redis",
+            "value": 654849,
+            "range": "± 15528",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redb",
+            "value": 184470,
+            "range": "± 1147",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/8",
+            "value": 1524,
+            "range": "± 1864",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/32",
+            "value": 5512,
+            "range": "± 5672",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/128",
+            "value": 21550,
+            "range": "± 23990",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/2",
+            "value": 4159787,
+            "range": "± 17901",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/2",
+            "value": 2078633,
+            "range": "± 8547",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/8",
+            "value": 16618575,
+            "range": "± 61982",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/8",
+            "value": 2089195,
+            "range": "± 5066",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/32",
+            "value": 66433222,
+            "range": "± 217969",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
+            "value": 2102760,
+            "range": "± 2025",
             "unit": "ns/iter"
           }
         ]
