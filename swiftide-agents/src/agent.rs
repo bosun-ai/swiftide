@@ -136,6 +136,13 @@ pub struct Agent {
     pub(crate) pending_user_messages: VecDeque<String>,
 }
 
+/// The control outcomes and intentionally unanswered calls from one tool batch.
+#[derive(Default)]
+struct ToolInvocationOutcome {
+    stopped_by_tool: bool,
+    feedback_calls: Vec<ToolCall>,
+}
+
 impl Clone for Agent {
     fn clone(&self) -> Self {
         Agent {
@@ -481,21 +488,34 @@ impl Agent {
             self.pending_user_messages.push_back(query);
         }
 
-        let stopped_by_tool = self.invoke_pending_tool_calls().await?;
+        let outcome = self.invoke_pending_tool_calls().await?;
+        let has_new_query = !self.pending_user_messages.is_empty();
+        let pending = self.unfulfilled_tool_calls().await?;
 
-        if self.has_unfulfilled_tool_calls().await? {
+        if !pending.is_empty() {
+            // Feedback deliberately leaves calls unanswered. A plain resume
+            // may stop cleanly only if the remaining calls are exactly those
+            // that requested feedback in this batch.
+            if !has_new_query
+                && matches!(
+                    self.stop_reason(),
+                    Some(StopReason::FeedbackRequired { .. })
+                )
+                && pending == outcome.feedback_calls
+            {
+                return Ok(());
+            }
             tracing::warn!(
                 "Unfulfilled tool calls remain after invocation; agent/tool configuration is invalid"
             );
             return Err(AgentError::UnfulfilledToolCalls);
         }
 
-        let has_new_query = !self.pending_user_messages.is_empty();
         self.flush_pending_user_messages().await?;
 
         // A pending tool may finish the previous run. Respect that on a plain
         // resume, but a queued user query starts its own completion lifecycle.
-        if stopped_by_tool && !has_new_query {
+        if outcome.stopped_by_tool && !has_new_query {
             return Ok(());
         }
 
@@ -651,14 +671,16 @@ impl Agent {
     }
 
     async fn invoke_tools(&mut self, tool_calls: &[ToolCall]) -> Result<bool, AgentError> {
-        self.invoke_tools_inner(tool_calls, false).await
+        self.invoke_tools_inner(tool_calls, false)
+            .await
+            .map(|outcome| outcome.stopped_by_tool)
     }
 
     async fn invoke_tools_inner(
         &mut self,
         tool_calls: &[ToolCall],
         replace_previous_stop: bool,
-    ) -> Result<bool, AgentError> {
+    ) -> Result<ToolInvocationOutcome, AgentError> {
         tracing::debug!("LLM returned tool calls: {:?}", tool_calls);
 
         let mut handles = vec![];
@@ -696,7 +718,7 @@ impl Agent {
         }
 
         let mut terminal_error = None;
-        let mut control_stop = false;
+        let mut outcome = ToolInvocationOutcome::default();
         for (handle, tool_call, tool_span) in handles {
             let mut output = handle
                 .await
@@ -730,8 +752,8 @@ impl Agent {
             tool_span.in_scope(|| trace_tool_output(tool_call, &output));
             // The first control output of a resumed batch may replace the
             // previous run's stop reason. Later control outputs keep it.
-            let replace_stopped = replace_previous_stop && !control_stop;
-            control_stop |=
+            let replace_stopped = replace_previous_stop && !outcome.stopped_by_tool;
+            outcome.stopped_by_tool |=
                 output.is_stop() || output.is_feedback_required() || output.is_agent_failed();
             self.handle_control_tools(tool_call, &output, replace_stopped)
                 .await;
@@ -739,7 +761,9 @@ impl Agent {
             // Feedback required leaves the tool call open
             //
             // It assumes a follow up invocation of the agent will have the feedback approved
-            if !output.is_feedback_required() {
+            if output.is_feedback_required() {
+                outcome.feedback_calls.push(tool_call.clone());
+            } else {
                 self.add_message(ChatMessage::ToolOutput(tool_call.to_owned(), output))
                     .await?;
             }
@@ -747,7 +771,7 @@ impl Agent {
 
         // An intentional control stop or feedback suspension takes priority over retry limits.
         if let Some((tool_call, error)) = terminal_error
-            && !control_stop
+            && !outcome.stopped_by_tool
         {
             self.record_stop(
                 StopReason::ToolCallsOverLimit(tool_call.to_owned()),
@@ -757,7 +781,7 @@ impl Agent {
             return Err(error);
         }
 
-        Ok(control_stop)
+        Ok(outcome)
     }
 
     fn find_tool_by_name(&self, tool_name: &str) -> Option<Box<dyn Tool>> {
@@ -903,28 +927,21 @@ impl Agent {
         self.state.stop_reason()
     }
 
-    async fn has_unfulfilled_tool_calls(&self) -> Result<bool, AgentError> {
+    async fn unfulfilled_tool_calls(&self) -> Result<Vec<ToolCall>, AgentError> {
         let history = self
             .context
             .history()
             .await
             .map_err(AgentError::MessageHistoryError)?;
-        Ok(!pending_tool_calls(&history).is_empty())
+        Ok(pending_tool_calls(&history))
     }
 
     /// Invoke any tool calls that are still open from a previous run.
     ///
-    /// Returns `true` when a re-invoked tool produced a control output
-    /// (stop, feedback, or failure), so the caller can respect it instead
-    /// of starting a new completion loop.
-    async fn invoke_pending_tool_calls(&mut self) -> Result<bool, AgentError> {
-        let history = self
-            .context
-            .history()
-            .await
-            .map_err(AgentError::MessageHistoryError)?;
-
-        let pending = pending_tool_calls(&history);
+    /// Reports whether a control output stopped the agent and which calls
+    /// deliberately remain unanswered because they requested feedback.
+    async fn invoke_pending_tool_calls(&mut self) -> Result<ToolInvocationOutcome, AgentError> {
+        let pending = self.unfulfilled_tool_calls().await?;
         if !pending.is_empty() {
             // Leave the previous state intact across the await. If this run
             // is dropped, a subsequent call can still resume pending tools.
@@ -934,7 +951,7 @@ impl Agent {
                 .await;
         }
 
-        Ok(false)
+        Ok(ToolInvocationOutcome::default())
     }
 
     async fn flush_pending_user_messages(&mut self) -> Result<(), AgentError> {
@@ -1892,6 +1909,18 @@ mod tests {
             panic!("Expected feedback required");
         };
 
+        // A plain resume before approval must remain paused, without another
+        // completion or invocation of the underlying tool.
+        let resume_result = agent.run().await;
+        assert!(matches!(
+            agent.stop_reason(),
+            Some(StopReason::FeedbackRequired { tool_call: pending, .. }) if pending == &tool_call
+        ));
+        assert_eq!(
+            pending_tool_calls(&agent.history().await.unwrap()),
+            vec![tool_call.clone()]
+        );
+
         // Step 5: Simulate feedback, run again and assert finish.
         agent
             .context
@@ -1902,6 +1931,8 @@ mod tests {
         tracing::debug!("running after approval");
         agent.run_once().await.unwrap();
         assert!(agent.is_stopped());
+        assert!(pending_tool_calls(&agent.history().await.unwrap()).is_empty());
+        resume_result.unwrap();
     }
 
     #[test_log::test(tokio::test)]

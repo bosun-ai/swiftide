@@ -274,9 +274,64 @@ async fn unknown_tools_preserve_approval_suspension() {
         assert_eq!(recorded, call);
     }
 
+    agent.run_once().await.unwrap();
+    assert_eq!(
+        pending_tool_calls(&agent.history().await.unwrap()),
+        vec![calls[1].clone()]
+    );
+
+    // A fresh query cannot start a new completion while feedback is pending.
     assert!(matches!(
-        agent.run_once().await,
+        agent.query_once("new request").await,
         Err(AgentError::UnfulfilledToolCalls)
+    ));
+    assert_eq!(
+        agent.pending_user_messages.front().map(String::as_str),
+        Some("new request")
+    );
+    assert_eq!(
+        pending_tool_calls(&agent.history().await.unwrap()),
+        vec![calls[1].clone()]
+    );
+}
+
+#[tokio::test]
+async fn feedback_does_not_hide_unrelated_unfulfilled_calls() {
+    let tool = ApprovalRequired::new(MockTool::new("shell_command"));
+    let original = calls(&["shell_command"], 0);
+    let unrelated = calls(&["shell_command"], 1);
+    let introduced = unrelated.clone();
+    let mut agent = Agent::builder()
+        .llm(&MockChatCompletion::new())
+        .tools([tool])
+        .no_system_prompt()
+        .before_tool(move |agent: &mut Agent, _: &ToolCall| {
+            let introduced = introduced.clone();
+            Box::pin(async move {
+                agent
+                    .add_message(ChatMessage::Assistant(None, Some(introduced)))
+                    .await?;
+                Ok(())
+            })
+        })
+        .build()
+        .unwrap();
+    agent
+        .add_message(ChatMessage::Assistant(None, Some(original.clone())))
+        .await
+        .unwrap();
+
+    assert!(matches!(
+        agent.run().await,
+        Err(AgentError::UnfulfilledToolCalls)
+    ));
+    assert_eq!(
+        pending_tool_calls(&agent.history().await.unwrap()),
+        unrelated
+    );
+    assert!(matches!(
+        agent.stop_reason(),
+        Some(StopReason::FeedbackRequired { tool_call, .. }) if tool_call == &original[0]
     ));
 }
 
