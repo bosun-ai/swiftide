@@ -651,6 +651,14 @@ impl Agent {
     }
 
     async fn invoke_tools(&mut self, tool_calls: &[ToolCall]) -> Result<bool, AgentError> {
+        self.invoke_tools_inner(tool_calls, false).await
+    }
+
+    async fn invoke_tools_inner(
+        &mut self,
+        tool_calls: &[ToolCall],
+        replace_previous_stop: bool,
+    ) -> Result<bool, AgentError> {
         tracing::debug!("LLM returned tool calls: {:?}", tool_calls);
 
         let mut handles = vec![];
@@ -720,9 +728,13 @@ impl Agent {
 
             let output = output?;
             tool_span.in_scope(|| trace_tool_output(tool_call, &output));
+            // The first control output of a resumed batch may replace the
+            // previous run's stop reason. Later control outputs keep it.
+            let replace_stopped = replace_previous_stop && !control_stop;
             control_stop |=
                 output.is_stop() || output.is_feedback_required() || output.is_agent_failed();
-            self.handle_control_tools(tool_call, &output).await;
+            self.handle_control_tools(tool_call, &output, replace_stopped)
+                .await;
 
             // Feedback required leaves the tool call open
             //
@@ -737,8 +749,11 @@ impl Agent {
         if let Some((tool_call, error)) = terminal_error
             && !control_stop
         {
-            self.stop(StopReason::ToolCallsOverLimit(tool_call.to_owned()))
-                .await;
+            self.record_stop(
+                StopReason::ToolCallsOverLimit(tool_call.to_owned()),
+                replace_previous_stop,
+            )
+            .await;
             return Err(error);
         }
 
@@ -753,30 +768,31 @@ impl Agent {
     }
 
     // Handle any tool specific output (e.g. stop)
-    async fn handle_control_tools(&mut self, tool_call: &ToolCall, output: &ToolOutput) {
-        match output {
+    async fn handle_control_tools(
+        &mut self,
+        tool_call: &ToolCall,
+        output: &ToolOutput,
+        replace_stopped: bool,
+    ) {
+        let reason = match output {
             ToolOutput::Stop(maybe_message) => {
                 tracing::warn!("Stop tool called, stopping agent");
-                self.stop(StopReason::RequestedByTool(
-                    tool_call.clone(),
-                    maybe_message.clone(),
-                ))
-                .await;
+                StopReason::RequestedByTool(tool_call.clone(), maybe_message.clone())
             }
             ToolOutput::FeedbackRequired(maybe_payload) => {
                 tracing::warn!("Feedback required, stopping agent");
-                self.stop(StopReason::FeedbackRequired {
+                StopReason::FeedbackRequired {
                     tool_call: tool_call.clone(),
                     payload: maybe_payload.clone(),
-                })
-                .await;
+                }
             }
             ToolOutput::AgentFailed(output) => {
                 tracing::warn!("Agent failed, stopping agent");
-                self.stop(StopReason::AgentFailed(output.clone())).await;
+                StopReason::AgentFailed(output.clone())
             }
-            _ => (),
-        }
+            _ => return,
+        };
+        self.record_stop(reason, replace_stopped).await;
     }
 
     /// Retrieve the system prompt, if it is set.
@@ -828,8 +844,14 @@ impl Agent {
         if self.state.is_stopped() {
             return;
         }
+        self.record_stop(reason.into(), false).await;
+    }
 
-        let reason = reason.into();
+    async fn record_stop(&mut self, reason: StopReason, replace_stopped: bool) {
+        if self.state.is_stopped() && !replace_stopped {
+            return;
+        }
+
         invoke_hooks!(OnStop, self, reason.clone(), None);
 
         if cfg!(feature = "langfuse") {
@@ -904,18 +926,12 @@ impl Agent {
 
         let pending = pending_tool_calls(&history);
         if !pending.is_empty() {
-            // On resuming a stopped agent, allow the pending tool to record a
-            // fresh control stop and notify OnStop. Keep the prior state until
-            // OnStart if the invocation does not produce a new stop.
-            let previous_state = self.state.clone();
-            if previous_state.is_stopped() {
-                self.state = state::State::Running;
-            }
-            let result = self.invoke_tools(&pending).await;
-            if previous_state.is_stopped() && self.state.is_running() {
-                self.state = previous_state;
-            }
-            return result;
+            // Leave the previous state intact across the await. If this run
+            // is dropped, a subsequent call can still resume pending tools.
+            let replace_previous_stop = self.state.is_stopped();
+            return self
+                .invoke_tools_inner(&pending, replace_previous_stop)
+                .await;
         }
 
         Ok(false)
@@ -2190,6 +2206,75 @@ mod tests {
 
         // No further LLM call is expected during this plain resume.
         agent.run().await.unwrap();
+        assert!(matches!(
+            agent.stop_reason(),
+            Some(StopReason::RequestedByTool(..))
+        ));
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn test_dropped_pending_invocation_can_resume_again() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        fn cancel_once(calls: Arc<AtomicUsize>) -> impl crate::hooks::BeforeToolFn {
+            move |_: &mut Agent, _| {
+                let call = calls.fetch_add(1, Ordering::SeqCst);
+                Box::pin(async move {
+                    // First call requests feedback, the second is interrupted
+                    // before dispatch, the third should invoke the tool.
+                    if call == 1 {
+                        std::future::pending::<()>().await;
+                    }
+                    Ok(())
+                })
+            }
+        }
+
+        let mock_llm = MockChatCompletion::new();
+        let mock_tool = MockTool::default();
+        mock_tool.expect_invoke_ok(ToolOutput::stop(), None);
+        let approval_tool = ApprovalRequired(mock_tool.boxed());
+        let calls = Arc::new(AtomicUsize::new(0));
+
+        mock_llm.expect_complete(
+            chat_request! {
+                user!("Request with approval");
+                tools = [approval_tool.clone()]
+            },
+            Ok(chat_response! { "Stopping"; tool_calls = ["mock_tool"] }),
+        );
+
+        let mut agent = Agent::builder()
+            .tools([approval_tool])
+            .llm(&mock_llm)
+            .no_system_prompt()
+            .before_tool(cancel_once(Arc::clone(&calls)))
+            .build()
+            .unwrap();
+
+        agent.query_once("Request with approval").await.unwrap();
+        let State::Stopped(StopReason::FeedbackRequired { tool_call, .. }) = agent.state.clone()
+        else {
+            panic!("Expected feedback required");
+        };
+        agent
+            .context
+            .feedback_received(&tool_call, &ToolFeedback::approved())
+            .await
+            .unwrap();
+
+        {
+            let mut resumed = Box::pin(agent.run());
+            assert!(futures_util::poll!(&mut resumed).is_pending());
+            assert_eq!(calls.load(Ordering::SeqCst), 2);
+        }
+
+        assert!(matches!(
+            agent.stop_reason(),
+            Some(StopReason::FeedbackRequired { .. })
+        ));
+        agent.run().await.unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
         assert!(matches!(
             agent.stop_reason(),
             Some(StopReason::RequestedByTool(..))
