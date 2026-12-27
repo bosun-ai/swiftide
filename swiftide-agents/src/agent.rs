@@ -136,13 +136,6 @@ pub struct Agent {
     pub(crate) pending_user_messages: VecDeque<String>,
 }
 
-/// The control outcomes and intentionally unanswered calls from one tool batch.
-#[derive(Default)]
-struct ToolInvocationOutcome<'a> {
-    stopped_by_tool: bool,
-    feedback_calls: Vec<&'a ToolCall>,
-}
-
 impl Clone for Agent {
     fn clone(&self) -> Self {
         Agent {
@@ -488,8 +481,7 @@ impl Agent {
             self.pending_user_messages.push_back(query);
         }
 
-        let stopped = self.resume_pending_tools().await?;
-        if stopped {
+        if self.resume_pending_tools().await? {
             return Ok(());
         }
 
@@ -516,11 +508,12 @@ impl Agent {
     async fn run_loop(&mut self, just_once: bool) -> Result<(), AgentError> {
         let mut loop_counter = 0;
 
-        while let Some(messages) = self
-            .context
-            .next_completion()
-            .await
-            .map_err(AgentError::MessageHistoryError)?
+        while self.is_running()
+            && let Some(messages) = self
+                .context
+                .next_completion()
+                .await
+                .map_err(AgentError::MessageHistoryError)?
         {
             if let Some(limit) = self.limit
                 && loop_counter >= limit
@@ -533,15 +526,12 @@ impl Agent {
             if !pending.is_empty() {
                 tracing::debug!("Uncompleted tool calls found; invoking tools");
                 self.invoke_tools(&pending).await?;
-                if self.is_stopped() {
-                    break;
-                }
                 continue;
             }
 
             self.step(&messages, loop_counter).await?;
 
-            if just_once || self.state.is_stopped() {
+            if just_once {
                 break;
             }
             loop_counter += 1;
@@ -647,16 +637,11 @@ impl Agent {
         Ok(())
     }
 
-    async fn invoke_tools(&mut self, tool_calls: &[ToolCall]) -> Result<(), AgentError> {
-        self.invoke_tool_batch(tool_calls, false).await?;
-        Ok(())
-    }
-
-    async fn invoke_tool_batch<'a>(
+    /// Return the calls left open for feedback.
+    async fn invoke_tools<'a>(
         &mut self,
         tool_calls: &'a [ToolCall],
-        replace_previous_stop: bool,
-    ) -> Result<ToolInvocationOutcome<'a>, AgentError> {
+    ) -> Result<Vec<&'a ToolCall>, AgentError> {
         tracing::debug!("LLM returned tool calls: {:?}", tool_calls);
 
         let mut handles = vec![];
@@ -694,7 +679,8 @@ impl Agent {
         }
 
         let mut terminal_error = None;
-        let mut outcome = ToolInvocationOutcome::default();
+        let mut feedback_calls = Vec::new();
+        let mut control_stop = false;
         for (handle, tool_call, tool_span) in handles {
             let mut output = handle
                 .await
@@ -726,16 +712,13 @@ impl Agent {
 
             let output = output?;
             tool_span.in_scope(|| trace_tool_output(tool_call, &output));
-            if !outcome.stopped_by_tool
-                && let Some(reason) = Self::tool_stop_reason(tool_call, &output)
-            {
-                self.record_stop(reason, replace_previous_stop).await;
-                outcome.stopped_by_tool = true;
-            }
+            control_stop |=
+                output.is_stop() || output.is_feedback_required() || output.is_agent_failed();
+            self.handle_control_tools(tool_call, &output).await;
 
             // Feedback leaves the call open until the user responds.
             if output.is_feedback_required() {
-                outcome.feedback_calls.push(tool_call);
+                feedback_calls.push(tool_call);
             } else {
                 self.add_message(ChatMessage::ToolOutput(tool_call.to_owned(), output))
                     .await?;
@@ -744,17 +727,14 @@ impl Agent {
 
         // An intentional control stop or feedback suspension takes priority over retry limits.
         if let Some((tool_call, error)) = terminal_error
-            && !outcome.stopped_by_tool
+            && !control_stop
         {
-            self.record_stop(
-                StopReason::ToolCallsOverLimit(tool_call.to_owned()),
-                replace_previous_stop,
-            )
-            .await;
+            self.stop(StopReason::ToolCallsOverLimit(tool_call.to_owned()))
+                .await;
             return Err(error);
         }
 
-        Ok(outcome)
+        Ok(feedback_calls)
     }
 
     fn find_tool_by_name(&self, tool_name: &str) -> Option<Box<dyn Tool>> {
@@ -764,25 +744,31 @@ impl Agent {
             .cloned()
     }
 
-    fn tool_stop_reason(tool_call: &ToolCall, output: &ToolOutput) -> Option<StopReason> {
-        Some(match output {
+    // Handle any tool specific output (e.g. stop)
+    async fn handle_control_tools(&mut self, tool_call: &ToolCall, output: &ToolOutput) {
+        match output {
             ToolOutput::Stop(maybe_message) => {
                 tracing::warn!("Stop tool called, stopping agent");
-                StopReason::RequestedByTool(tool_call.clone(), maybe_message.clone())
+                self.stop(StopReason::RequestedByTool(
+                    tool_call.clone(),
+                    maybe_message.clone(),
+                ))
+                .await;
             }
             ToolOutput::FeedbackRequired(maybe_payload) => {
                 tracing::warn!("Feedback required, stopping agent");
-                StopReason::FeedbackRequired {
+                self.stop(StopReason::FeedbackRequired {
                     tool_call: tool_call.clone(),
                     payload: maybe_payload.clone(),
-                }
+                })
+                .await;
             }
             ToolOutput::AgentFailed(output) => {
                 tracing::warn!("Agent failed, stopping agent");
-                StopReason::AgentFailed(output.clone())
+                self.stop(StopReason::AgentFailed(output.clone())).await;
             }
-            _ => return None,
-        })
+            _ => (),
+        }
     }
 
     /// Retrieve the system prompt, if it is set.
@@ -831,14 +817,11 @@ impl Agent {
 
     /// Tell the agent to stop. It will finish it's current loop and then stop.
     pub async fn stop(&mut self, reason: impl Into<StopReason>) {
-        self.record_stop(reason.into(), false).await;
-    }
-
-    async fn record_stop(&mut self, reason: StopReason, replace_stopped: bool) {
-        if self.state.is_stopped() && !replace_stopped {
+        if self.state.is_stopped() {
             return;
         }
 
+        let reason = reason.into();
         invoke_hooks!(OnStop, self, reason.clone(), None);
 
         if cfg!(feature = "langfuse") {
@@ -897,20 +880,28 @@ impl Agent {
             return Ok(false);
         }
 
-        // Keep the old stop until a tool replaces it so cancellation is safe.
-        let outcome = self.invoke_tool_batch(&pending, self.is_stopped()).await?;
-        let stopped = outcome.stopped_by_tool && self.pending_user_messages.is_empty();
-        let remaining = pending_tool_calls(&self.history().await?);
+        // Run pending tools like any other tools. Restore the previous state
+        // on exit (including cancellation) unless a tool or hook stopped us.
+        let previous = std::mem::replace(&mut self.state, state::State::Running);
+        let mut agent = scopeguard::guard(self, |agent| {
+            if agent.is_running() {
+                agent.state = previous;
+            }
+        });
+
+        let feedback = agent.invoke_tools(&pending).await?;
+        let stopped = agent.is_stopped() && agent.pending_user_messages.is_empty();
+        let remaining = pending_tool_calls(&agent.history().await?);
         if remaining.is_empty() {
             return Ok(stopped);
         }
 
         // A plain resume may leave only the calls that asked for feedback open.
         if stopped
-            && self
+            && agent
                 .stop_reason()
                 .is_some_and(StopReason::is_feedback_required)
-            && remaining.iter().eq(outcome.feedback_calls)
+            && remaining.iter().eq(feedback)
         {
             return Ok(true);
         }
@@ -2241,7 +2232,8 @@ mod tests {
         use std::sync::atomic::{AtomicUsize, Ordering};
 
         fn cancel_once(calls: Arc<AtomicUsize>) -> impl crate::hooks::BeforeToolFn {
-            move |_: &mut Agent, _| {
+            move |agent: &mut Agent, _| {
+                assert!(agent.is_running());
                 let call = calls.fetch_add(1, Ordering::SeqCst);
                 Box::pin(async move {
                     // First call requests feedback, the second is interrupted
