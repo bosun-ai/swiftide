@@ -378,6 +378,31 @@ async fn completion_loop_resumes_only_unanswered_calls() {
 }
 
 #[tokio::test]
+async fn completion_loop_honors_a_pending_stop_before_requesting_another_completion() {
+    let tool = MockTool::new("shell_command");
+    tool.expect_invoke_ok(ToolOutput::stop(), Some("{}"));
+    let mut context = crate::DefaultContext::default();
+    context.with_stop_on_assistant(false);
+
+    let mut agent = Agent::builder()
+        .context(context)
+        .llm(&MockChatCompletion::new())
+        .tools([tool])
+        .on_start(|agent: &mut Agent| {
+            let restored = ChatMessage::Assistant(None, Some(calls(&["shell_command"], 0)));
+            Box::pin(async move { agent.context().add_message(restored).await })
+        })
+        .build()
+        .unwrap();
+
+    agent.run_once().await.unwrap();
+    assert!(matches!(
+        agent.stop_reason(),
+        Some(StopReason::RequestedByTool(..))
+    ));
+}
+
+#[tokio::test]
 async fn mixed_batches_resume_only_unanswered_approval_calls() {
     for names in [
         ["approved", "bash", "shell_command"],
