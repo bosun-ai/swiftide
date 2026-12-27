@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798047803399,
+  "lastUpdate": 1798386181714,
   "repoUrl": "https://github.com/bosun-ai/swiftide",
   "entries": {
     "Rust Benchmark": [
@@ -41231,6 +41231,114 @@ window.BENCHMARK_DATA = {
             "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
             "value": 2103567,
             "range": "± 4361",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "82875882+pcbeingused33@users.noreply.github.com",
+            "name": "Alex Castillo González",
+            "username": "pcbeingused33"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "42e478b99ac2e45d2f99d7e389c41811a726329a",
+          "message": "fix: avoid panic truncating non-ASCII data URLs (#1291)\n\n`truncate_data_url` slices the payload with `&data[..32]`. When byte 32\nof a `data:` URL payload falls inside a multi-byte UTF-8 character, this\npanics. There are three copies of the helper:\n\n- `Debug` for `ChatMessageContentSource` (`swiftide-core`), so\nformatting a chat message with such a URL panics\n- the Langfuse payload redaction in the OpenAI chat completion\nintegration\n- the Langfuse payload redaction in the Bedrock integration\n\nEach copy now cuts the preview at `floor_char_boundary(32)` and counts\nthe truncated remainder from the actual preview length. Output for ASCII\npayloads, such as base64, is unchanged. No API changes.\n\nOne regression test per copy.\n\n**Before** (on `main`):\n```\nthread 'chat_completion::chat_message::tests::truncate_data_url_handles_multibyte_data' panicked at swiftide-core/src/chat_completion/chat_message.rs:402:24:\nend byte index 32 is not a char boundary; it is inside 'é' (bytes 31..33 of string)\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out\ntest result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 160 filtered out\n```\n**After** (with this change):\n```\ntest chat_completion::chat_message::tests::truncate_data_url_handles_multibyte_data ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 109 filtered out\ntest aws_bedrock_v2::tests::truncate_data_url_handles_multibyte_data ... ok\ntest openai::chat_completion::tests::truncate_data_url_handles_multibyte_data ... ok\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 160 filtered out\n```\n\nThe full `--lib` suites of `swiftide-core` (110 tests) and\n`swiftide-integrations` (161 tests) pass with the change.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n\n<!-- This is an auto-generated comment: release notes by coderabbit.ai\n-->\n<!-- coderabbit-ai-generated:v1 -->\n\n## Summary by CodeRabbit\n\n* **Bug Fixes**\n* Fixed an issue where data URL previews containing multibyte characters\ncould cause errors in chat completions.\n* Previews now end at a valid UTF-8 character boundary, preventing\npartial characters from appearing at the cutoff.\n* Remaining preview length is now reported in characters rather than\nbytes, ensuring counts are accurate for multibyte text across supported\nchat integrations.\n<!-- end of auto-generated comment: release notes by coderabbit.ai -->\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-27T16:32:30+01:00",
+          "tree_id": "0397061c46253b4a8f0b47f15f0ed6a2445e2ab8",
+          "url": "https://github.com/bosun-ai/swiftide/commit/42e478b99ac2e45d2f99d7e389c41811a726329a"
+        },
+        "date": 1798386178713,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "load_1",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "load_10",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "run_local_pipeline",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redis",
+            "value": 667724,
+            "range": "± 13969",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redb",
+            "value": 188148,
+            "range": "± 1391",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/8",
+            "value": 1499,
+            "range": "± 1912",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/32",
+            "value": 5445,
+            "range": "± 5264",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/128",
+            "value": 21339,
+            "range": "± 19573",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/2",
+            "value": 4155960,
+            "range": "± 17978",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/2",
+            "value": 2084482,
+            "range": "± 6772",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/8",
+            "value": 16608712,
+            "range": "± 50441",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/8",
+            "value": 2088879,
+            "range": "± 12261",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/32",
+            "value": 66381670,
+            "range": "± 185108",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
+            "value": 2103004,
+            "range": "± 3255",
             "unit": "ns/iter"
           }
         ]
