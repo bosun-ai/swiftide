@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798386181714,
+  "lastUpdate": 1798474727561,
   "repoUrl": "https://github.com/bosun-ai/swiftide",
   "entries": {
     "Rust Benchmark": [
@@ -41339,6 +41339,114 @@ window.BENCHMARK_DATA = {
             "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
             "value": 2103004,
             "range": "± 3255",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "goingforstudying@gmail.com",
+            "name": "goingforstudying-ctrl",
+            "username": "goingforstudying-ctrl"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "713a9397988679aaecd04d600e1ef1584412081d",
+          "message": "fix(agents): don't overwrite a tool's stop when resuming an agent (#1286)\n\nFound this while testing agent resume after a `FeedbackRequired` stop:\nwhen `run_agent` re-invokes pending tool calls before the loop starts, a\ntool that returns a control output (stop, feedback, fail) gets its stop\noverwritten back to `Running`, and the agent starts a whole new\ncompletion loop it shouldn't be in.\n\nThe sequence is: `invoke_pending_tool_calls` → `invoke_tools` →\n`handle_control_tools` → `stop()`. That sets the state to `Stopped`, but\nthen `run_agent` unconditionally assigns `self.state = State::Running` a\nfew lines later, and the loop starts as if nothing happened. The\n`stop()` inside `handle_control_tools` is itself a no-op when the agent\nis already stopped, so the state can't tell a fresh stop apart from a\npre-existing one. The `control_stop` flag inside `invoke_tools` is set\neither way, so I threaded it through `invoke_pending_tool_calls` and\nused it in `run_agent` to return early.\n\nThe regression test has a pending `mock_tool` that returns\n`ToolOutput::stop()`. Without the fix the agent reaches the completion\nloop and the mock LLM (which has no expectations) panics on the\nunexpected call. With the fix the agent stays `Stopped` with\n`StopReason::RequestedByTool`. `cargo test -p swiftide-agents` passes,\nplus fmt and clippy.\n\n\n<!-- This is an auto-generated comment: release notes by coderabbit.ai\n-->\n<!-- coderabbit-ai-generated:v1 -->\n\n## Summary by CodeRabbit\n\n* **Bug Fixes**\n* Agents now resolve pending tool calls before starting another\ncompletion cycle, and preserve queued questions while approval or\nfeedback is still needed.\n* Unanswered tool calls remain visible when other calls are awaiting\nfeedback.\n* Tool and hook stop signals are honored during resumed runs, and\nexisting stop reasons are preserved unless a resumed tool provides a\nreplacement.\n* Queued questions are handled after pending calls are resolved, without\ntriggering an extra completion cycle when the agent remains stopped.\n<!-- end of auto-generated comment: release notes by coderabbit.ai -->\n\n---------\n\nCo-authored-by: goingforstudying-ctrl <goingforstudying-ctrl@users.noreply.github.com>\nCo-authored-by: Timon Vonk <mail@timonv.nl>",
+          "timestamp": "2026-12-28T17:06:03+01:00",
+          "tree_id": "88efdd1beac6b752d874c67ec75ee95647dfcdb9",
+          "url": "https://github.com/bosun-ai/swiftide/commit/713a9397988679aaecd04d600e1ef1584412081d"
+        },
+        "date": 1798474724536,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "load_1",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "load_10",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "run_local_pipeline",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redis",
+            "value": 686527,
+            "range": "± 29428",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redb",
+            "value": 156418,
+            "range": "± 1886",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/8",
+            "value": 2178,
+            "range": "± 1921",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/32",
+            "value": 7912,
+            "range": "± 5534",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/128",
+            "value": 31035,
+            "range": "± 19871",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/2",
+            "value": 4159594,
+            "range": "± 15214",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/2",
+            "value": 2086641,
+            "range": "± 6499",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/8",
+            "value": 16654119,
+            "range": "± 77607",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/8",
+            "value": 2094483,
+            "range": "± 5162",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/32",
+            "value": 66516675,
+            "range": "± 286896",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
+            "value": 2123856,
+            "range": "± 3883",
             "unit": "ns/iter"
           }
         ]
