@@ -31,12 +31,13 @@ macro_rules! invoke_hooks {
             }
         }
     }};
-    ($hook_type:ident, $self_expr:expr $(, $arg:expr)* ) => {{
+    ($hook_type:ident $(from $next:expr)?, $self_expr:expr $(, $arg:expr)* ) => {{
         // Iterate through every hook matching `HookTypes::$hook_type`
         let hooks = std::sync::Arc::clone(&$self_expr.hooks);
         for hook in hooks
             .iter()
             .filter(|hook| HookTypes::$hook_type == (*hook).into())
+            $(.skip($next))?
         {
             // Downcast to the correct closure variant
             if let Hook::$hook_type(hook_fn) = hook {
@@ -57,6 +58,8 @@ macro_rules! invoke_hooks {
                         hooktype = HookTypes::$hook_type,
                     );
                 }
+                // A cancelled hook is still pending. Only skip hooks that returned.
+                $($next += 1;)?
             }
         }
     }};

@@ -137,12 +137,12 @@ pub struct Agent {
 
     /// A dropped run can leave spawned tools running or waiting for their output to be saved.
     #[builder(setter(skip))]
-    interrupted: InterruptedBatch,
+    batch: ToolBatch,
 }
 
 #[derive(Default)]
-struct InterruptedBatch {
-    tools: HashMap<ToolCall, DispatchedTool>,
+struct ToolBatch {
+    tools: HashMap<Arc<ToolCall>, DispatchedTool>,
     stopped: bool,
     terminal_error: Option<Box<(ToolCall, ToolError)>>,
 }
@@ -151,7 +151,7 @@ struct DispatchedTool {
     handle: tokio::task::JoinHandle<Result<ToolOutput, ToolError>>,
     span: tracing::Span,
     output: Option<Result<ToolOutput, ToolError>>,
-    after_tool_done: bool,
+    next_hook: usize,
 }
 
 impl DispatchedTool {
@@ -159,16 +159,19 @@ impl DispatchedTool {
         &mut self,
         agent: &mut Agent,
         call: &ToolCall,
-    ) -> Result<&Result<ToolOutput, ToolError>, tokio::task::JoinError> {
+    ) -> Result<ToolOutput, tokio::task::JoinError> {
         let output = match &mut self.output {
             Some(output) => output,
             slot @ None => slot.insert((&mut self.handle).await?),
         };
-        if !self.after_tool_done {
-            invoke_hooks!(AfterTool, agent, call, &mut *output);
-            self.after_tool_done = true;
-        }
-        Ok(output)
+        invoke_hooks!(AfterTool from self.next_hook, agent, call, &mut *output);
+        // Keep the original result until the history write succeeds.
+        let message = match output {
+            Ok(output) => output.clone(),
+            Err(error) => ToolOutput::fail(error.to_string()),
+        };
+        self.span.in_scope(|| trace_tool_output(call, &message));
+        Ok(message)
     }
 }
 
@@ -190,7 +193,7 @@ impl Clone for Agent {
             name: self.name.clone(),
             clear_default_tools: self.clear_default_tools,
             pending_user_messages: VecDeque::new(),
-            interrupted: InterruptedBatch::default(),
+            batch: ToolBatch::default(),
         }
     }
 }
@@ -683,104 +686,78 @@ impl Agent {
     ) -> Result<Vec<&'a ToolCall>, AgentError> {
         tracing::debug!("LLM returned tool calls: {:?}", tool_calls);
 
-        // Keep ownership until the output reaches history. Only an interrupted
-        // batch needs owned keys; the normal path borrows the calls in order.
-        let mut batch = scopeguard::guard(
-            (
-                self,
-                VecDeque::<(&ToolCall, DispatchedTool)>::with_capacity(tool_calls.len()),
-            ),
-            |(agent, outstanding)| {
-                for (call, task) in outstanding {
-                    agent.interrupted.tools.insert(call.clone(), task);
-                }
-                if agent.interrupted.tools.is_empty() {
-                    agent.interrupted = InterruptedBatch::default();
-                    return;
-                }
-                // A stop from an earlier sibling still applies to the whole batch.
-                // Feedback, however, may have been approved before the retry.
-                agent.interrupted.stopped = agent
+        // Hooks need mutable access to the agent. Give the batch back to the
+        // agent on cancellation, including tasks whose results are being saved.
+        let batch = std::mem::take(&mut self.batch);
+        let mut guard = scopeguard::guard((self, batch), |(agent, mut batch)| {
+            if !batch.tools.is_empty() {
+                batch.stopped = agent
                     .stop_reason()
                     .is_some_and(|reason| !reason.is_feedback_required());
-            },
-        );
-        let (agent, handles) = &mut *batch;
-        for tool_call in tool_calls {
-            if let Some(task) = agent.interrupted.tools.remove(tool_call) {
-                handles.push_back((tool_call, task));
-                continue;
+                agent.batch = batch;
             }
-            handles.push_back((tool_call, agent.dispatch_tool(tool_call).await));
+        });
+        let (agent, batch) = &mut *guard;
+        for call in tool_calls {
+            if !batch.tools.contains_key(call) {
+                let call = Arc::new(call.clone());
+                let task = agent.dispatch_tool(Arc::clone(&call)).await;
+                batch.tools.insert(call, task);
+            }
         }
 
-        agent.interrupted.tools.clear();
+        // Dispatch in parallel, then commit results in the assistant's order.
         let mut feedback_calls = Vec::new();
-        let mut control_stop = agent.interrupted.stopped;
-        while let Some((call, task)) = handles.front_mut() {
-            let tool_call = *call;
-            let span = task.span.clone();
-            let output = match task.finish(agent, tool_call).await {
+        let mut control_stop = batch.stopped;
+        for call in tool_calls {
+            let task = batch
+                .tools
+                .get_mut(call)
+                .ok_or(AgentError::UnfulfilledToolCalls)?;
+            let output = match task.finish(agent, call).await {
                 Ok(output) => output,
                 Err(err) => {
-                    handles.pop_front();
-                    return Err(AgentError::ToolFailedToJoin(
-                        tool_call.name().to_owned(),
-                        err,
-                    ));
+                    batch.tools.remove(call);
+                    return Err(AgentError::ToolFailedToJoin(call.name().to_owned(), err));
                 }
             };
-            match output {
-                Err(error) => {
-                    let failed = ToolOutput::fail(error.to_string());
-                    span.in_scope(|| trace_tool_output(tool_call, &failed));
-                    agent
-                        .add_message(ChatMessage::ToolOutput(tool_call.clone(), failed))
-                        .await?;
-                    if agent.tool_calls_over_limit(tool_call) {
-                        tracing::error!(?error, "Tool call failed, retry limit reached: {error}");
-                        // Still record the rest of the batch in order.
-                        if agent.interrupted.terminal_error.is_none()
-                            && let Some(Err(error)) = task.output.take()
-                        {
-                            agent.interrupted.terminal_error =
-                                Some(Box::new((tool_call.clone(), error)));
-                        }
-                    } else {
-                        tracing::warn!(?error, tool_call = ?tool_call, "Tool call failed, retrying");
-                    }
-                }
-                Ok(output) => {
-                    span.in_scope(|| trace_tool_output(tool_call, output));
-                    control_stop |= output.is_stop()
-                        || output.is_feedback_required()
-                        || output.is_agent_failed();
-                    agent.handle_control_tools(tool_call, output).await;
-                    if output.is_feedback_required() {
-                        feedback_calls.push(tool_call);
-                    } else {
-                        agent
-                            .add_message(ChatMessage::ToolOutput(tool_call.clone(), output.clone()))
-                            .await?;
-                    }
+            control_stop |=
+                output.is_stop() || output.is_feedback_required() || output.is_agent_failed();
+            agent.handle_control_tools(call, &output).await;
+            if output.is_feedback_required() {
+                feedback_calls.push(call);
+            } else {
+                agent
+                    .add_message(ChatMessage::ToolOutput(call.clone(), output))
+                    .await?;
+            }
+
+            // Count a failure once, after it has been recorded. Finish the batch
+            // before surfacing the first terminal error.
+            if let Some(Err(error)) = task.output.take() {
+                if agent.tool_calls_over_limit(call) {
+                    tracing::error!(?error, "Tool call failed, retry limit reached: {error}");
+                    batch
+                        .terminal_error
+                        .get_or_insert_with(|| Box::new((call.clone(), error)));
+                } else {
+                    tracing::warn!(?error, tool_call = ?call, "Tool call failed, retrying");
                 }
             }
-            handles.pop_front();
+            batch.tools.remove(call);
         }
 
-        // An intentional control stop or feedback suspension takes priority over retry limits.
-        if let Some(failure) = agent.interrupted.terminal_error.take()
+        if let Some(failure) = batch.terminal_error.take()
             && !control_stop
         {
-            let (tool_call, error) = *failure;
-            agent.stop(StopReason::ToolCallsOverLimit(tool_call)).await;
+            let (call, error) = *failure;
+            agent.stop(StopReason::ToolCallsOverLimit(call)).await;
             return Err(error.into());
         }
-
         Ok(feedback_calls)
     }
 
-    async fn dispatch_tool(&mut self, tool_call: &ToolCall) -> DispatchedTool {
+    async fn dispatch_tool(&mut self, tool_call: Arc<ToolCall>) -> DispatchedTool {
         let tool = self.find_tool_by_name(tool_call.name());
         if tool.is_some() {
             tracing::info!("Calling tool `{}`", tool_call.name());
@@ -790,20 +767,19 @@ impl Agent {
 
         let context: Arc<dyn AgentContext> = Arc::clone(&self.context);
 
-        invoke_hooks!(BeforeTool, self, tool_call);
+        invoke_hooks!(BeforeTool, self, &tool_call);
 
         let tool_span =
             tracing::info_span!("tool", "otel.name" = format!("tool.{}", tool_call.name()),)
                 .or_current();
 
-        let handle_tool_call = tool_call.clone();
         let handle = tokio::spawn(
             async move {
                 match tool {
-                    Some(tool) => tool.invoke(&*context, &handle_tool_call).await,
+                    Some(tool) => tool.invoke(&*context, &tool_call).await,
                     None => Err(ToolError::unknown(anyhow::anyhow!(
                         "Unknown tool '{}'. Use an available tool.",
-                        handle_tool_call.name()
+                        tool_call.name()
                     ))),
                 }
             }
@@ -814,7 +790,7 @@ impl Agent {
             handle,
             span: tool_span,
             output: None,
-            after_tool_done: false,
+            next_hook: 0,
         }
     }
 
@@ -957,13 +933,16 @@ impl Agent {
     /// Return whether the previous turn stopped without a new query to answer.
     async fn resume_pending_tools(&mut self) -> Result<bool, AgentError> {
         let pending = pending_tool_calls(&self.history().await?);
-        if !self.interrupted.tools.is_empty()
-            && !pending
-                .iter()
-                .any(|call| self.interrupted.tools.contains_key(call))
-        {
-            // The caller has replaced or resolved the interrupted history.
-            self.interrupted = InterruptedBatch::default();
+        if !self.batch.tools.is_empty() {
+            // Feedback must be checked again against the latest approval.
+            let open: HashSet<_> = pending.iter().collect();
+            self.batch.tools.retain(|call, task| {
+                open.contains(call.as_ref())
+                    && !matches!(task.output, Some(Ok(ToolOutput::FeedbackRequired(_))))
+            });
+            if self.batch.tools.is_empty() {
+                self.batch = ToolBatch::default();
+            }
         }
         if pending.is_empty() {
             return Ok(false);
@@ -971,7 +950,7 @@ impl Agent {
 
         // Run pending tools like any other tools. Restore the previous state
         // on exit (including cancellation) unless a tool or hook stopped us.
-        let previous = (!self.interrupted.stopped)
+        let previous = (!self.batch.stopped)
             .then(|| std::mem::replace(&mut self.state, state::State::Running));
         let mut agent = scopeguard::guard(self, |agent| {
             if agent.is_running()

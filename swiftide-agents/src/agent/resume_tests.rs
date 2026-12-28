@@ -1,9 +1,13 @@
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use swiftide_core::{chat_completion::ToolSpec, test_utils::MockChatCompletion};
+use swiftide_core::{ToolFeedback, chat_completion::ToolSpec, test_utils::MockChatCompletion};
 use tokio::sync::Notify;
 
 use super::*;
+use crate::{
+    test_utils::{MockHook, MockTool},
+    tools::control::ApprovalRequired,
+};
 
 #[derive(Clone, Debug, Default)]
 struct Charge {
@@ -43,10 +47,9 @@ fn call(name: &str, id: &str) -> ToolCall {
     ToolCall::builder().name(name).id(id).build().unwrap()
 }
 
-async fn with_pending_charge(charge: &Charge, calls: Vec<ToolCall>) -> Agent {
-    let agent = Agent::builder()
+async fn pending(builder: &mut AgentBuilder, calls: Vec<ToolCall>) -> Agent {
+    let agent = builder
         .llm(&MockChatCompletion::new())
-        .add_tool(charge.clone())
         .tool_retry_limit(0)
         .no_system_prompt()
         .build()
@@ -58,17 +61,25 @@ async fn with_pending_charge(charge: &Charge, calls: Vec<ToolCall>) -> Agent {
     agent
 }
 
+async fn cancel_at(agent: &mut Agent, signal: &Notify) {
+    tokio::select! {
+        result = agent.run() => panic!("run finished before cancellation: {result:?}"),
+        () = signal.notified() => {}
+    }
+}
+
 #[tokio::test]
 async fn retry_waits_for_the_original_charge_after_dispatch() {
     let charge = Charge::default();
     let call = call("charge", "invoice");
-    let mut agent = with_pending_charge(&charge, vec![call.clone()]).await;
+    let mut agent = pending(
+        Agent::builder().add_tool(charge.clone()),
+        vec![call.clone()],
+    )
+    .await;
     agent.stop("previous turn").await;
 
-    tokio::select! {
-        result = agent.run() => panic!("charge should still be running: {result:?}"),
-        () = charge.started.notified() => {}
-    }
+    cancel_at(&mut agent, &charge.started).await;
     // A second cancellation while waiting must keep the original handle too.
     assert!(futures_util::poll!(Box::pin(agent.run())).is_pending());
     charge.release.notify_one();
@@ -88,9 +99,6 @@ async fn retry_waits_for_the_original_charge_after_dispatch() {
 
 #[tokio::test]
 async fn retry_records_completed_tools_in_order_without_repeating_hooks() {
-    use crate::test_utils::{MockHook, MockTool};
-    use std::sync::atomic::AtomicBool;
-
     let charge = MockTool::new("charge");
     charge.expect_invoke_ok(ToolOutput::text("paid"), None);
     let after = MockHook::new("after_tool").expect_calls(2).to_owned();
@@ -98,10 +106,9 @@ async fn retry_records_completed_tools_in_order_without_repeating_hooks() {
     let saving = Arc::new(Notify::new());
     let signal = saving.clone();
     let pause = Arc::new(AtomicBool::new(true));
-    let mut agent = Agent::builder()
-        .llm(&MockChatCompletion::new())
+    let mut builder = Agent::builder();
+    builder
         .add_tool(charge)
-        .no_system_prompt()
         .before_tool(before.before_tool_fn())
         .after_tool(after.after_tool_fn())
         .on_new_message(move |_: &Agent, message: &mut ChatMessage| {
@@ -111,22 +118,11 @@ async fn retry_records_completed_tools_in_order_without_repeating_hooks() {
                 return Box::pin(std::future::pending());
             }
             Box::pin(async { Ok(()) })
-        })
-        .build()
-        .unwrap();
+        });
     let charge = call("charge", "one");
     let stop = call("stop", "two");
-    agent
-        .add_message(ChatMessage::Assistant(
-            None,
-            Some(vec![charge.clone(), stop.clone()]),
-        ))
-        .await
-        .unwrap();
-    tokio::select! {
-        result = agent.run() => panic!("write should be pending: {result:?}"),
-        () = saving.notified() => {}
-    }
+    let mut agent = pending(&mut builder, vec![charge.clone(), stop.clone()]).await;
+    cancel_at(&mut agent, &saving).await;
     agent.run().await.unwrap();
     assert_eq!(
         &agent.history().await.unwrap()[1..],
@@ -157,7 +153,11 @@ async fn interrupt_after_first_output(agent: &mut Agent, charge: &Charge) {
 async fn retry_preserves_the_first_stop_while_the_second_tool_finishes() {
     let charge = Charge::default();
     let stop = call("stop", "one");
-    let mut agent = with_pending_charge(&charge, vec![stop.clone(), call("charge", "two")]).await;
+    let mut agent = pending(
+        Agent::builder().add_tool(charge.clone()),
+        vec![stop.clone(), call("charge", "two")],
+    )
+    .await;
     interrupt_after_first_output(&mut agent, &charge).await;
     agent.run().await.unwrap();
     assert_eq!(
@@ -175,7 +175,11 @@ async fn retry_reports_the_first_error_after_saving_the_receipt() {
     };
     let missing = call("missing", "one");
     let payment = call("charge", "two");
-    let mut agent = with_pending_charge(&charge, vec![missing.clone(), payment.clone()]).await;
+    let mut agent = pending(
+        Agent::builder().add_tool(charge.clone()),
+        vec![missing.clone(), payment.clone()],
+    )
+    .await;
     interrupt_after_first_output(&mut agent, &charge).await;
     assert!(matches!(agent.run().await, Err(AgentError::ToolError(_))));
     assert_eq!(
@@ -186,5 +190,78 @@ async fn retry_reports_the_first_error_after_saving_the_receipt() {
     assert_eq!(
         agent.history().await.unwrap().last(),
         Some(&ChatMessage::ToolOutput(payment, ToolOutput::text("paid")))
+    );
+}
+
+#[tokio::test]
+async fn retry_uses_approval_received_while_stopping_for_feedback() {
+    let waiting = Arc::new(Notify::new());
+    let signal = waiting.clone();
+    let mut builder = Agent::builder();
+    builder
+        .without_default_stop_tool()
+        .add_tool(ApprovalRequired::new(Stop::default()))
+        .on_stop(
+            move |_: &mut Agent, reason: StopReason, _: Option<&AgentError>| {
+                if reason.is_feedback_required() {
+                    signal.notify_one();
+                    return Box::pin(std::future::pending());
+                }
+                Box::pin(async { Ok(()) })
+            },
+        );
+    let stop = call("stop", "one");
+    let mut agent = pending(&mut builder, vec![stop.clone()]).await;
+    cancel_at(&mut agent, &waiting).await;
+    agent
+        .context()
+        .feedback_received(&stop, &ToolFeedback::approved())
+        .await
+        .unwrap();
+    tokio::select! {
+        result = agent.run() => result.unwrap(),
+        () = waiting.notified() => panic!("the approval was ignored"),
+    }
+    assert_eq!(
+        agent.stop_reason(),
+        Some(&StopReason::RequestedByTool(stop, None))
+    );
+}
+
+#[tokio::test]
+async fn retry_continues_at_the_interrupted_after_tool_hook() {
+    let waiting = Arc::new(Notify::new());
+    let signal = waiting.clone();
+    let pause = Arc::new(AtomicBool::new(true));
+    let mut builder = Agent::builder();
+    builder
+        .after_tool(
+            |_: &mut Agent, _: &ToolCall, output: &mut Result<ToolOutput, ToolError>| {
+                assert_eq!(output.as_ref().unwrap(), &ToolOutput::stop());
+                *output = Ok(ToolOutput::stop_with_args("paid"));
+                Box::pin(async { Ok(()) })
+            },
+        )
+        .after_tool(
+            move |_: &mut Agent, _: &ToolCall, output: &mut Result<ToolOutput, ToolError>| {
+                if pause.swap(false, Ordering::SeqCst) {
+                    signal.notify_one();
+                    return Box::pin(std::future::pending());
+                }
+                assert_eq!(
+                    output.as_ref().unwrap(),
+                    &ToolOutput::stop_with_args("paid")
+                );
+                *output = Ok(ToolOutput::stop_with_args("verified"));
+                Box::pin(async { Ok(()) })
+            },
+        );
+    let stop = call("stop", "one");
+    let mut agent = pending(&mut builder, vec![stop.clone()]).await;
+    cancel_at(&mut agent, &waiting).await;
+    agent.run().await.unwrap();
+    assert_eq!(
+        agent.stop_reason(),
+        Some(&StopReason::RequestedByTool(stop, Some("verified".into())))
     );
 }
