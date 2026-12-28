@@ -481,17 +481,11 @@ impl Agent {
             self.pending_user_messages.push_back(query);
         }
 
-        self.invoke_pending_tool_calls().await?;
-
-        if self.has_unfulfilled_tool_calls().await? {
-            tracing::warn!(
-                "Unfulfilled tool calls remain after invocation; agent/tool configuration is invalid"
-            );
-            return Err(AgentError::UnfulfilledToolCalls);
+        if self.resume_pending_tools().await? {
+            return Ok(());
         }
 
         self.flush_pending_user_messages().await?;
-
         invoke_hooks!(OnStart, self);
 
         self.state = state::State::Running;
@@ -514,11 +508,12 @@ impl Agent {
     async fn run_loop(&mut self, just_once: bool) -> Result<(), AgentError> {
         let mut loop_counter = 0;
 
-        while let Some(messages) = self
-            .context
-            .next_completion()
-            .await
-            .map_err(AgentError::MessageHistoryError)?
+        while self.is_running()
+            && let Some(messages) = self
+                .context
+                .next_completion()
+                .await
+                .map_err(AgentError::MessageHistoryError)?
         {
             if let Some(limit) = self.limit
                 && loop_counter >= limit
@@ -531,13 +526,12 @@ impl Agent {
             if !pending.is_empty() {
                 tracing::debug!("Uncompleted tool calls found; invoking tools");
                 self.invoke_tools(&pending).await?;
-                // Move on to the next tick, so that the
                 continue;
             }
 
             self.step(&messages, loop_counter).await?;
 
-            if just_once || self.state.is_stopped() {
+            if just_once {
                 break;
             }
             loop_counter += 1;
@@ -643,7 +637,11 @@ impl Agent {
         Ok(())
     }
 
-    async fn invoke_tools(&mut self, tool_calls: &[ToolCall]) -> Result<(), AgentError> {
+    /// Return the calls left open for feedback.
+    async fn invoke_tools<'a>(
+        &mut self,
+        tool_calls: &'a [ToolCall],
+    ) -> Result<Vec<&'a ToolCall>, AgentError> {
         tracing::debug!("LLM returned tool calls: {:?}", tool_calls);
 
         let mut handles = vec![];
@@ -681,6 +679,7 @@ impl Agent {
         }
 
         let mut terminal_error = None;
+        let mut feedback_calls = Vec::new();
         let mut control_stop = false;
         for (handle, tool_call, tool_span) in handles {
             let mut output = handle
@@ -717,10 +716,10 @@ impl Agent {
                 output.is_stop() || output.is_feedback_required() || output.is_agent_failed();
             self.handle_control_tools(tool_call, &output).await;
 
-            // Feedback required leaves the tool call open
-            //
-            // It assumes a follow up invocation of the agent will have the feedback approved
-            if !output.is_feedback_required() {
+            // Feedback leaves the call open until the user responds.
+            if output.is_feedback_required() {
+                feedback_calls.push(tool_call);
+            } else {
                 self.add_message(ChatMessage::ToolOutput(tool_call.to_owned(), output))
                     .await?;
             }
@@ -735,7 +734,7 @@ impl Agent {
             return Err(error);
         }
 
-        Ok(())
+        Ok(feedback_calls)
     }
 
     fn find_tool_by_name(&self, tool_name: &str) -> Option<Box<dyn Tool>> {
@@ -874,28 +873,39 @@ impl Agent {
         self.state.stop_reason()
     }
 
-    async fn has_unfulfilled_tool_calls(&self) -> Result<bool, AgentError> {
-        let history = self
-            .context
-            .history()
-            .await
-            .map_err(AgentError::MessageHistoryError)?;
-        Ok(!pending_tool_calls(&history).is_empty())
-    }
-
-    async fn invoke_pending_tool_calls(&mut self) -> Result<(), AgentError> {
-        let history = self
-            .context
-            .history()
-            .await
-            .map_err(AgentError::MessageHistoryError)?;
-
-        let pending = pending_tool_calls(&history);
-        if !pending.is_empty() {
-            self.invoke_tools(&pending).await?;
+    /// Return whether the previous turn stopped without a new query to answer.
+    async fn resume_pending_tools(&mut self) -> Result<bool, AgentError> {
+        let pending = pending_tool_calls(&self.history().await?);
+        if pending.is_empty() {
+            return Ok(false);
         }
 
-        Ok(())
+        // Run pending tools like any other tools. Restore the previous state
+        // on exit (including cancellation) unless a tool or hook stopped us.
+        let previous = std::mem::replace(&mut self.state, state::State::Running);
+        let mut agent = scopeguard::guard(self, |agent| {
+            if agent.is_running() {
+                agent.state = previous;
+            }
+        });
+
+        let feedback = agent.invoke_tools(&pending).await?;
+        let stopped = agent.is_stopped() && agent.pending_user_messages.is_empty();
+        let remaining = pending_tool_calls(&agent.history().await?);
+        if remaining.is_empty() {
+            return Ok(stopped);
+        }
+
+        // A plain resume may leave only the calls that asked for feedback open.
+        if stopped
+            && agent
+                .stop_reason()
+                .is_some_and(StopReason::is_feedback_required)
+            && remaining.iter().eq(feedback)
+        {
+            return Ok(true);
+        }
+        Err(AgentError::UnfulfilledToolCalls)
     }
 
     async fn flush_pending_user_messages(&mut self) -> Result<(), AgentError> {
@@ -1853,6 +1863,18 @@ mod tests {
             panic!("Expected feedback required");
         };
 
+        // A plain resume before approval must remain paused, without another
+        // completion or invocation of the underlying tool.
+        agent.run().await.unwrap();
+        assert!(matches!(
+            agent.stop_reason(),
+            Some(StopReason::FeedbackRequired { tool_call: pending, .. }) if pending == &tool_call
+        ));
+        assert_eq!(
+            pending_tool_calls(&agent.history().await.unwrap()),
+            vec![tool_call.clone()]
+        );
+
         // Step 5: Simulate feedback, run again and assert finish.
         agent
             .context
@@ -1863,6 +1885,7 @@ mod tests {
         tracing::debug!("running after approval");
         agent.run_once().await.unwrap();
         assert!(agent.is_stopped());
+        assert!(pending_tool_calls(&agent.history().await.unwrap()).is_empty());
     }
 
     #[test_log::test(tokio::test)]
@@ -2053,10 +2076,10 @@ mod tests {
             Ok(chat_response! { "Hi there"; tool_calls = [] }),
         );
 
-        // The first `next_completion` inside the loop is the third history
+        // The first `next_completion` inside the loop is the second history
         // read of the run; fail that one.
         let mut context = DefaultContext::default();
-        context.with_message_history(FlakyHistory::failing_on_call(3));
+        context.with_message_history(FlakyHistory::failing_on_call(2));
 
         let mut agent = Agent::builder()
             .context(context)
@@ -2079,5 +2102,170 @@ mod tests {
         // Once the context recovers, the same agent can run again
         agent.run().await.unwrap();
         assert!(agent.is_stopped());
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn tool_stop_preserves_a_stop_from_the_same_completion() {
+        let llm = MockChatCompletion::new();
+        llm.expect_complete(
+            chat_request! { user!("Hello"); tools = [] },
+            Ok(chat_response! { "Done"; tool_calls = ["stop"] }),
+        );
+        let mut agent = Agent::builder()
+            .llm(&llm)
+            .no_system_prompt()
+            .after_completion(|agent: &mut Agent, _| {
+                Box::pin(async move {
+                    agent.stop("hook").await;
+                    Ok(())
+                })
+            })
+            .build()
+            .unwrap();
+
+        agent.query_once("Hello").await.unwrap();
+        assert_eq!(agent.stop_reason(), Some(&StopReason::Other("hook".into())));
+    }
+
+    async fn agent_with_pending_stop(llm: &MockChatCompletion) -> Agent {
+        let agent = Agent::builder()
+            .llm(llm)
+            .no_system_prompt()
+            .build()
+            .unwrap();
+        agent.add_message(user!("Previous task")).await.unwrap();
+        agent
+            .add_message(assistant!("Stopping", ["stop"]))
+            .await
+            .unwrap();
+        agent
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn test_stop_tool_during_pending_invocation_stays_stopped() {
+        let mut agent = agent_with_pending_stop(&MockChatCompletion::new()).await;
+        agent.run().await.unwrap();
+        assert!(matches!(
+            agent.stop_reason(),
+            Some(StopReason::RequestedByTool(..))
+        ));
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn test_new_query_after_pending_stop_is_processed() {
+        for just_once in [false, true] {
+            let mock_llm = MockChatCompletion::new();
+            mock_llm.expect_complete(
+                chat_request! {
+                    user!("Previous task"),
+                    assistant!("Stopping", ["stop"]),
+                    tool_output!("stop", ToolOutput::stop()),
+                    user!("Next task");
+                    tools = []
+                },
+                Ok(chat_response! { "Next task done"; tool_calls = ["stop"] }),
+            );
+
+            let mut agent = agent_with_pending_stop(&mock_llm).await;
+            if just_once {
+                agent.query_once("Next task").await.unwrap();
+            } else {
+                agent.query("Next task").await.unwrap();
+            }
+
+            assert!(agent.is_stopped());
+            assert!(agent.history().await.unwrap().iter().any(|message| {
+                matches!(message, ChatMessage::Assistant(Some(text), _) if text == "Next task done")
+            }));
+        }
+    }
+
+    async fn agent_with_approved_stop(builder: &mut AgentBuilder) -> Agent {
+        let mock_llm = MockChatCompletion::new();
+        let mock_tool = MockTool::default();
+        mock_tool.expect_invoke_ok(ToolOutput::stop(), None);
+        let approval_tool = ApprovalRequired(mock_tool.boxed());
+
+        mock_llm.expect_complete(
+            chat_request! {
+                user!("Request with approval");
+                tools = [approval_tool.clone()]
+            },
+            Ok(chat_response! { "Stopping"; tool_calls = ["mock_tool"] }),
+        );
+
+        let mut agent = builder
+            .tools([approval_tool])
+            .llm(&mock_llm)
+            .no_system_prompt()
+            .build()
+            .unwrap();
+
+        agent.query_once("Request with approval").await.unwrap();
+        let State::Stopped(StopReason::FeedbackRequired { tool_call, .. }) = agent.state() else {
+            panic!("Expected feedback required");
+        };
+        agent
+            .context
+            .feedback_received(tool_call, &ToolFeedback::approved())
+            .await
+            .unwrap();
+
+        agent
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn test_approved_pending_stop_updates_stop_reason() {
+        let mock_on_stop = MockHook::new("on_stop").expect_calls(2).to_owned();
+        let mut agent =
+            agent_with_approved_stop(Agent::builder().on_stop(mock_on_stop.stop_hook_fn())).await;
+        // No further LLM call is expected during this plain resume.
+        agent.run().await.unwrap();
+        assert!(matches!(
+            agent.stop_reason(),
+            Some(StopReason::RequestedByTool(..))
+        ));
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn test_dropped_pending_invocation_can_resume_again() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        fn cancel_once(calls: Arc<AtomicUsize>) -> impl crate::hooks::BeforeToolFn {
+            move |agent: &mut Agent, _| {
+                assert!(agent.is_running());
+                let call = calls.fetch_add(1, Ordering::SeqCst);
+                Box::pin(async move {
+                    // First call requests feedback, the second is interrupted
+                    // before dispatch, the third should invoke the tool.
+                    if call == 1 {
+                        std::future::pending::<()>().await;
+                    }
+                    Ok(())
+                })
+            }
+        }
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut agent =
+            agent_with_approved_stop(Agent::builder().before_tool(cancel_once(Arc::clone(&calls))))
+                .await;
+
+        {
+            let mut resumed = Box::pin(agent.run());
+            assert!(futures_util::poll!(&mut resumed).is_pending());
+            assert_eq!(calls.load(Ordering::SeqCst), 2);
+        }
+
+        assert!(matches!(
+            agent.stop_reason(),
+            Some(StopReason::FeedbackRequired { .. })
+        ));
+        agent.run().await.unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+        assert!(matches!(
+            agent.stop_reason(),
+            Some(StopReason::RequestedByTool(..))
+        ));
     }
 }

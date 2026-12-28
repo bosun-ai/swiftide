@@ -10296,6 +10296,7 @@ dependencies = [
  "process-wrap 9.0.3",
  "rmcp",
  "schemars 1.2.3",
+ "scopeguard",
  "serde",
  "serde_json",
  "strum 0.28.0",
