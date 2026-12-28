@@ -4,6 +4,7 @@ use swiftide_core::{ToolFeedback, chat_completion::ToolSpec, test_utils::MockCha
 use tokio::sync::Notify;
 
 use super::*;
+use crate::{AgentBuilder, tools::control::Stop};
 use crate::{
     test_utils::{MockHook, MockTool},
     tools::control::ApprovalRequired,
@@ -263,5 +264,45 @@ async fn retry_continues_at_the_interrupted_after_tool_hook() {
     assert_eq!(
         agent.stop_reason(),
         Some(&StopReason::RequestedByTool(stop, Some("verified".into())))
+    );
+}
+
+#[tokio::test]
+async fn approving_a_later_call_preserves_the_stop_already_in_history() {
+    let action = MockTool::new("action");
+    action.expect_invoke_ok(ToolOutput::text("approved"), None);
+    let waiting = Arc::new(Notify::new());
+    let signal = waiting.clone();
+    let mut builder = Agent::builder();
+    builder.add_tool(ApprovalRequired::new(action)).after_tool(
+        move |_: &mut Agent, _: &ToolCall, result: &mut Result<ToolOutput, ToolError>| {
+            if matches!(result, Ok(ToolOutput::FeedbackRequired(_))) {
+                signal.notify_one();
+                return Box::pin(std::future::pending());
+            }
+            Box::pin(async { Ok(()) })
+        },
+    );
+    let stop = call("stop", "one");
+    let action = call("action", "two");
+    let mut agent = pending(&mut builder, vec![stop.clone(), action.clone()]).await;
+    cancel_at(&mut agent, &waiting).await;
+    agent
+        .context()
+        .feedback_received(&action, &ToolFeedback::approved())
+        .await
+        .unwrap();
+    agent.run().await.unwrap();
+
+    assert_eq!(
+        agent.stop_reason(),
+        Some(&StopReason::RequestedByTool(stop, None))
+    );
+    assert_eq!(
+        agent.history().await.unwrap().last(),
+        Some(&ChatMessage::ToolOutput(
+            action,
+            ToolOutput::text("approved")
+        ))
     );
 }

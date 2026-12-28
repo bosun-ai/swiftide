@@ -1,4 +1,6 @@
 #![allow(dead_code)]
+mod tool_execution;
+
 use crate::{
     default_context::DefaultContext,
     duplicate_tools::{DuplicateTools, Resolution},
@@ -12,19 +14,16 @@ use crate::{
     tools::{arg_preprocessor::ArgPreprocessor, control::Stop},
 };
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
-    hash::{DefaultHasher, Hash as _, Hasher as _},
+    collections::{HashSet, VecDeque},
     sync::Arc,
 };
+use tool_execution::{Resume, ToolExecution};
 
 use derive_builder::Builder;
 use futures_util::stream::StreamExt;
 use swiftide_core::{
     AgentContext, ToolBox,
-    chat_completion::{
-        ChatCompletion, ChatCompletionRequest, ChatMessage, Tool, ToolCall, ToolOutput,
-        errors::ToolError,
-    },
+    chat_completion::{ChatCompletion, ChatCompletionRequest, ChatMessage, Tool},
     prompt::Prompt,
 };
 use tracing::{Instrument, debug};
@@ -122,11 +121,6 @@ pub struct Agent {
     #[builder(private, default)]
     pub(crate) clear_default_tools: bool,
 
-    /// Internally tracks the amount of times a tool has been retried. The key is a hash based on
-    /// the name and args of the tool.
-    #[builder(private, default)]
-    pub(crate) tool_retries_counter: HashMap<u64, usize>,
-
     /// The name of the agent; optional
     #[builder(default = "unnamed_agent".into(), setter(into))]
     pub(crate) name: String,
@@ -135,44 +129,8 @@ pub struct Agent {
     #[builder(private, default)]
     pub(crate) pending_user_messages: VecDeque<String>,
 
-    /// A dropped run can leave spawned tools running or waiting for their output to be saved.
     #[builder(setter(skip))]
-    batch: ToolBatch,
-}
-
-#[derive(Default)]
-struct ToolBatch {
-    tools: HashMap<Arc<ToolCall>, DispatchedTool>,
-    stopped: bool,
-    terminal_error: Option<Box<(ToolCall, ToolError)>>,
-}
-
-struct DispatchedTool {
-    handle: tokio::task::JoinHandle<Result<ToolOutput, ToolError>>,
-    span: tracing::Span,
-    output: Option<Result<ToolOutput, ToolError>>,
-    next_hook: usize,
-}
-
-impl DispatchedTool {
-    async fn finish(
-        &mut self,
-        agent: &mut Agent,
-        call: &ToolCall,
-    ) -> Result<ToolOutput, tokio::task::JoinError> {
-        let output = match &mut self.output {
-            Some(output) => output,
-            slot @ None => slot.insert((&mut self.handle).await?),
-        };
-        invoke_hooks!(AfterTool from self.next_hook, agent, call, &mut *output);
-        // Keep the original result until the history write succeeds.
-        let message = match output {
-            Ok(output) => output.clone(),
-            Err(error) => ToolOutput::fail(error.to_string()),
-        };
-        self.span.in_scope(|| trace_tool_output(call, &message));
-        Ok(message)
-    }
+    execution: ToolExecution,
 }
 
 impl Clone for Agent {
@@ -188,12 +146,11 @@ impl Clone for Agent {
             state: self.state.clone(),
             limit: self.limit,
             tool_retry_limit: self.tool_retry_limit,
-            tool_retries_counter: HashMap::new(),
             streaming: self.streaming,
             name: self.name.clone(),
             clear_default_tools: self.clear_default_tools,
             pending_user_messages: VecDeque::new(),
-            batch: ToolBatch::default(),
+            execution: ToolExecution::default(),
         }
     }
 }
@@ -523,8 +480,11 @@ impl Agent {
             self.pending_user_messages.push_back(query);
         }
 
-        if self.resume_pending_tools().await? {
-            return Ok(());
+        match tool_execution::resume(self).await? {
+            Resume::Ready => {}
+            _ if self.pending_user_messages.is_empty() => return Ok(()),
+            Resume::AwaitingFeedback => return Err(AgentError::UnfulfilledToolCalls),
+            Resume::Stopped => {} // A queued query starts its own turn.
         }
 
         self.flush_pending_user_messages().await?;
@@ -564,10 +524,7 @@ impl Agent {
                 break;
             }
 
-            let pending = pending_tool_calls(&messages);
-            if !pending.is_empty() {
-                tracing::debug!("Uncompleted tool calls found; invoking tools");
-                self.invoke_tools(&pending).await?;
+            if tool_execution::run_pending(self, &messages).await? {
                 continue;
             }
 
@@ -671,161 +628,12 @@ impl Agent {
         }
 
         if let Some(tool_calls) = response.tool_calls {
-            self.invoke_tools(&tool_calls).await?;
+            tool_execution::run(self, &tool_calls).await?;
         }
 
         invoke_hooks!(AfterEach, self);
 
         Ok(())
-    }
-
-    /// Return the calls left open for feedback.
-    async fn invoke_tools<'a>(
-        &mut self,
-        tool_calls: &'a [ToolCall],
-    ) -> Result<Vec<&'a ToolCall>, AgentError> {
-        tracing::debug!("LLM returned tool calls: {:?}", tool_calls);
-
-        // Hooks need mutable access to the agent. Give the batch back to the
-        // agent on cancellation, including tasks whose results are being saved.
-        let batch = std::mem::take(&mut self.batch);
-        let mut guard = scopeguard::guard((self, batch), |(agent, mut batch)| {
-            if !batch.tools.is_empty() {
-                batch.stopped = agent
-                    .stop_reason()
-                    .is_some_and(|reason| !reason.is_feedback_required());
-                agent.batch = batch;
-            }
-        });
-        let (agent, batch) = &mut *guard;
-        for call in tool_calls {
-            if !batch.tools.contains_key(call) {
-                let call = Arc::new(call.clone());
-                let task = agent.dispatch_tool(Arc::clone(&call)).await;
-                batch.tools.insert(call, task);
-            }
-        }
-
-        // Dispatch in parallel, then commit results in the assistant's order.
-        let mut feedback_calls = Vec::new();
-        let mut control_stop = batch.stopped;
-        for call in tool_calls {
-            let task = batch
-                .tools
-                .get_mut(call)
-                .ok_or(AgentError::UnfulfilledToolCalls)?;
-            let output = match task.finish(agent, call).await {
-                Ok(output) => output,
-                Err(err) => {
-                    batch.tools.remove(call);
-                    return Err(AgentError::ToolFailedToJoin(call.name().to_owned(), err));
-                }
-            };
-            control_stop |=
-                output.is_stop() || output.is_feedback_required() || output.is_agent_failed();
-            agent.handle_control_tools(call, &output).await;
-            if output.is_feedback_required() {
-                feedback_calls.push(call);
-            } else {
-                agent
-                    .add_message(ChatMessage::ToolOutput(call.clone(), output))
-                    .await?;
-            }
-
-            // Count a failure once, after it has been recorded. Finish the batch
-            // before surfacing the first terminal error.
-            if let Some(Err(error)) = task.output.take() {
-                if agent.tool_calls_over_limit(call) {
-                    tracing::error!(?error, "Tool call failed, retry limit reached: {error}");
-                    batch
-                        .terminal_error
-                        .get_or_insert_with(|| Box::new((call.clone(), error)));
-                } else {
-                    tracing::warn!(?error, tool_call = ?call, "Tool call failed, retrying");
-                }
-            }
-            batch.tools.remove(call);
-        }
-
-        if let Some(failure) = batch.terminal_error.take()
-            && !control_stop
-        {
-            let (call, error) = *failure;
-            agent.stop(StopReason::ToolCallsOverLimit(call)).await;
-            return Err(error.into());
-        }
-        Ok(feedback_calls)
-    }
-
-    async fn dispatch_tool(&mut self, tool_call: Arc<ToolCall>) -> DispatchedTool {
-        let tool = self.find_tool_by_name(tool_call.name());
-        if tool.is_some() {
-            tracing::info!("Calling tool `{}`", tool_call.name());
-        } else {
-            tracing::warn!("Tool {} not found", tool_call.name());
-        }
-
-        let context: Arc<dyn AgentContext> = Arc::clone(&self.context);
-
-        invoke_hooks!(BeforeTool, self, &tool_call);
-
-        let tool_span =
-            tracing::info_span!("tool", "otel.name" = format!("tool.{}", tool_call.name()),)
-                .or_current();
-
-        let handle = tokio::spawn(
-            async move {
-                match tool {
-                    Some(tool) => tool.invoke(&*context, &tool_call).await,
-                    None => Err(ToolError::unknown(anyhow::anyhow!(
-                        "Unknown tool '{}'. Use an available tool.",
-                        tool_call.name()
-                    ))),
-                }
-            }
-            .instrument(tool_span.clone()),
-        );
-
-        DispatchedTool {
-            handle,
-            span: tool_span,
-            output: None,
-            next_hook: 0,
-        }
-    }
-
-    fn find_tool_by_name(&self, tool_name: &str) -> Option<Box<dyn Tool>> {
-        self.tools
-            .iter()
-            .find(|tool| tool.name() == tool_name)
-            .cloned()
-    }
-
-    // Handle any tool specific output (e.g. stop)
-    async fn handle_control_tools(&mut self, tool_call: &ToolCall, output: &ToolOutput) {
-        match output {
-            ToolOutput::Stop(maybe_message) => {
-                tracing::warn!("Stop tool called, stopping agent");
-                self.stop(StopReason::RequestedByTool(
-                    tool_call.clone(),
-                    maybe_message.clone(),
-                ))
-                .await;
-            }
-            ToolOutput::FeedbackRequired(maybe_payload) => {
-                tracing::warn!("Feedback required, stopping agent");
-                self.stop(StopReason::FeedbackRequired {
-                    tool_call: tool_call.clone(),
-                    payload: maybe_payload.clone(),
-                })
-                .await;
-            }
-            ToolOutput::AgentFailed(output) => {
-                tracing::warn!("Agent failed, stopping agent");
-                self.stop(StopReason::AgentFailed(output.clone())).await;
-            }
-            _ => (),
-        }
     }
 
     /// Retrieve the system prompt, if it is set.
@@ -838,17 +646,6 @@ impl Agent {
     /// Note that the system prompt is rendered only once, when the agent starts for the first time
     pub fn system_prompt_mut(&mut self) -> Option<&mut Prompt> {
         self.system_prompt.as_mut()
-    }
-
-    fn tool_calls_over_limit(&mut self, tool_call: &ToolCall) -> bool {
-        let mut s = DefaultHasher::new();
-        tool_call.hash(&mut s);
-        let hash = s.finish();
-
-        let retries = self.tool_retries_counter.entry(hash).or_default();
-        let over_limit = *retries >= self.tool_retry_limit;
-        *retries += 1;
-        over_limit
     }
 
     /// Add a message to the agent's context
@@ -930,55 +727,6 @@ impl Agent {
         self.state.stop_reason()
     }
 
-    /// Return whether the previous turn stopped without a new query to answer.
-    async fn resume_pending_tools(&mut self) -> Result<bool, AgentError> {
-        let pending = pending_tool_calls(&self.history().await?);
-        if !self.batch.tools.is_empty() {
-            // Feedback must be checked again against the latest approval.
-            let open: HashSet<_> = pending.iter().collect();
-            self.batch.tools.retain(|call, task| {
-                open.contains(call.as_ref())
-                    && !matches!(task.output, Some(Ok(ToolOutput::FeedbackRequired(_))))
-            });
-            if self.batch.tools.is_empty() {
-                self.batch = ToolBatch::default();
-            }
-        }
-        if pending.is_empty() {
-            return Ok(false);
-        }
-
-        // Run pending tools like any other tools. Restore the previous state
-        // on exit (including cancellation) unless a tool or hook stopped us.
-        let previous = (!self.batch.stopped)
-            .then(|| std::mem::replace(&mut self.state, state::State::Running));
-        let mut agent = scopeguard::guard(self, |agent| {
-            if agent.is_running()
-                && let Some(previous) = previous
-            {
-                agent.state = previous;
-            }
-        });
-
-        let feedback = agent.invoke_tools(&pending).await?;
-        let stopped = agent.is_stopped() && agent.pending_user_messages.is_empty();
-        let remaining = pending_tool_calls(&agent.history().await?);
-        if remaining.is_empty() {
-            return Ok(stopped);
-        }
-
-        // A plain resume may leave only the calls that asked for feedback open.
-        if stopped
-            && agent
-                .stop_reason()
-                .is_some_and(StopReason::is_feedback_required)
-            && remaining.iter().eq(feedback)
-        {
-            return Ok(true);
-        }
-        Err(AgentError::UnfulfilledToolCalls)
-    }
-
     async fn flush_pending_user_messages(&mut self) -> Result<(), AgentError> {
         if self.pending_user_messages.is_empty() {
             return Ok(());
@@ -1038,64 +786,15 @@ impl Agent {
     }
 }
 
-/// Returns unanswered calls from the latest assistant message, in their original order.
-/// Only results after that message with matching call IDs count as answers.
-fn pending_tool_calls(messages: &[ChatMessage]) -> Vec<ToolCall> {
-    let mut completed = HashSet::new();
-    for message in messages.iter().rev() {
-        match message {
-            ChatMessage::ToolOutput(call, _) => {
-                completed.insert(call.id());
-            }
-            ChatMessage::Assistant(_, tool_calls) => {
-                return tool_calls
-                    .iter()
-                    .flatten()
-                    .filter(|call| !completed.contains(call.id()))
-                    .cloned()
-                    .collect();
-            }
-            _ => (),
-        }
-    }
-
-    Vec::new()
-}
-
-/// Records the tool output that ends up in the history, i.e. after `AfterTool` hooks have run.
-///
-/// Hooks can truncate or summarize large outputs; recording the raw output would make tracing
-/// layers copy it regardless.
-fn trace_tool_output(tool_call: &ToolCall, output: &ToolOutput) {
-    if cfg!(feature = "langfuse") {
-        debug!(
-            langfuse.output = %output,
-            langfuse.input = tool_call.args(),
-            tool_name = tool_call.name(),
-        );
-    } else {
-        debug!(
-            output = %output,
-            args = ?tool_call.args(),
-            tool_name = tool_call.name(),
-            "Completed tool call"
-        );
-    }
-}
-
-#[cfg(test)]
-mod unknown_tool_tests;
-
-#[cfg(test)]
-mod resume_tests;
-
 #[cfg(test)]
 mod tests {
 
     use serde::ser::Error;
     use swiftide_core::ToolFeedback;
     use swiftide_core::chat_completion::errors::ToolError;
-    use swiftide_core::chat_completion::{ChatCompletionResponse, ReasoningItem, ToolCall};
+    use swiftide_core::chat_completion::{
+        ChatCompletionResponse, ReasoningItem, ToolCall, ToolOutput,
+    };
     use swiftide_core::test_utils::MockChatCompletion;
 
     use super::*;
@@ -1118,7 +817,7 @@ mod tests {
         // Check that the context is the default context
 
         // Check that the default tools are added
-        assert!(agent.find_tool_by_name("stop").is_some());
+        assert!(agent.tools().iter().any(|tool| tool.name() == "stop"));
 
         // Check it does not allow duplicates
         let agent = Agent::builder()
@@ -1137,8 +836,8 @@ mod tests {
             .unwrap();
 
         assert_eq!(agent.tools.len(), 2);
-        assert!(agent.find_tool_by_name("mock_tool").is_some());
-        assert!(agent.find_tool_by_name("stop").is_some());
+        assert!(agent.tools().iter().any(|tool| tool.name() == "mock_tool"));
+        assert!(agent.tools().iter().any(|tool| tool.name() == "stop"));
 
         assert!(agent.context().history().await.unwrap().is_empty());
     }
@@ -1939,15 +1638,13 @@ mod tests {
 
         // A plain resume before approval must remain paused, without another
         // completion or invocation of the underlying tool.
+        let before_approval = agent.history().await.unwrap();
         agent.run().await.unwrap();
         assert!(matches!(
             agent.stop_reason(),
             Some(StopReason::FeedbackRequired { tool_call: pending, .. }) if pending == &tool_call
         ));
-        assert_eq!(
-            pending_tool_calls(&agent.history().await.unwrap()),
-            vec![tool_call.clone()]
-        );
+        assert_eq!(agent.history().await.unwrap(), before_approval);
 
         // Step 5: Simulate feedback, run again and assert finish.
         agent
@@ -1959,7 +1656,9 @@ mod tests {
         tracing::debug!("running after approval");
         agent.run_once().await.unwrap();
         assert!(agent.is_stopped());
-        assert!(pending_tool_calls(&agent.history().await.unwrap()).is_empty());
+        assert!(agent.history().await.unwrap().iter().any(
+            |message| matches!(message, ChatMessage::ToolOutput(call, _) if call == &tool_call)
+        ));
     }
 
     #[test_log::test(tokio::test)]
@@ -2095,9 +1794,9 @@ mod tests {
             .unwrap();
 
         // Check that "stop" tool is NOT included
-        assert!(agent.find_tool_by_name("stop").is_none());
+        assert!(!agent.tools().iter().any(|tool| tool.name() == "stop"));
         // Check that our provided tool is still present
-        assert!(agent.find_tool_by_name("mock_tool").is_some());
+        assert!(agent.tools().iter().any(|tool| tool.name() == "mock_tool"));
     }
 
     /// Fails `history()` on a single chosen call, standing in for a transient
