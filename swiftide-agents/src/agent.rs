@@ -134,6 +134,42 @@ pub struct Agent {
     /// User messages waiting for any pending tool calls to complete.
     #[builder(private, default)]
     pub(crate) pending_user_messages: VecDeque<String>,
+
+    /// A dropped run can leave spawned tools running or waiting for their output to be saved.
+    #[builder(setter(skip))]
+    interrupted: InterruptedBatch,
+}
+
+#[derive(Default)]
+struct InterruptedBatch {
+    tools: HashMap<ToolCall, DispatchedTool>,
+    stopped: bool,
+    terminal_error: Option<Box<(ToolCall, ToolError)>>,
+}
+
+struct DispatchedTool {
+    handle: tokio::task::JoinHandle<Result<ToolOutput, ToolError>>,
+    span: tracing::Span,
+    output: Option<Result<ToolOutput, ToolError>>,
+    after_tool_done: bool,
+}
+
+impl DispatchedTool {
+    async fn finish(
+        &mut self,
+        agent: &mut Agent,
+        call: &ToolCall,
+    ) -> Result<&Result<ToolOutput, ToolError>, tokio::task::JoinError> {
+        let output = match &mut self.output {
+            Some(output) => output,
+            slot @ None => slot.insert((&mut self.handle).await?),
+        };
+        if !self.after_tool_done {
+            invoke_hooks!(AfterTool, agent, call, &mut *output);
+            self.after_tool_done = true;
+        }
+        Ok(output)
+    }
 }
 
 impl Clone for Agent {
@@ -154,6 +190,7 @@ impl Clone for Agent {
             name: self.name.clone(),
             clear_default_tools: self.clear_default_tools,
             pending_user_messages: VecDeque::new(),
+            interrupted: InterruptedBatch::default(),
         }
     }
 }
@@ -408,8 +445,10 @@ impl Agent {
         self.run_agent(Some(query), true).await
     }
 
-    /// Run the agent with without user message. The agent will loop completions, make tool calls,
-    /// until no new messages are available.
+    /// Run the agent without a new user message until no new messages are available.
+    ///
+    /// If a resume is cancelled while pending tools are running, retry on the same agent to
+    /// collect their results. Reconstructing an agent from history cannot recover running tasks.
     ///
     /// # Errors
     ///
@@ -644,97 +683,139 @@ impl Agent {
     ) -> Result<Vec<&'a ToolCall>, AgentError> {
         tracing::debug!("LLM returned tool calls: {:?}", tool_calls);
 
-        let mut handles = vec![];
+        // Keep ownership until the output reaches history. Only an interrupted
+        // batch needs owned keys; the normal path borrows the calls in order.
+        let mut batch = scopeguard::guard(
+            (
+                self,
+                VecDeque::<(&ToolCall, DispatchedTool)>::with_capacity(tool_calls.len()),
+            ),
+            |(agent, outstanding)| {
+                for (call, task) in outstanding {
+                    agent.interrupted.tools.insert(call.clone(), task);
+                }
+                if agent.interrupted.tools.is_empty() {
+                    agent.interrupted = InterruptedBatch::default();
+                    return;
+                }
+                // A stop from an earlier sibling still applies to the whole batch.
+                // Feedback, however, may have been approved before the retry.
+                agent.interrupted.stopped = agent
+                    .stop_reason()
+                    .is_some_and(|reason| !reason.is_feedback_required());
+            },
+        );
+        let (agent, handles) = &mut *batch;
         for tool_call in tool_calls {
-            let tool = self.find_tool_by_name(tool_call.name());
-            if tool.is_some() {
-                tracing::info!("Calling tool `{}`", tool_call.name());
-            } else {
-                tracing::warn!("Tool {} not found", tool_call.name());
-            }
-
-            let context: Arc<dyn AgentContext> = Arc::clone(&self.context);
-
-            invoke_hooks!(BeforeTool, self, &tool_call);
-
-            let tool_span =
-                tracing::info_span!("tool", "otel.name" = format!("tool.{}", tool_call.name()),)
-                    .or_current();
-
-            let handle_tool_call = tool_call.clone();
-            let handle = tokio::spawn(
-                async move {
-                    match tool {
-                        Some(tool) => tool.invoke(&*context, &handle_tool_call).await,
-                        None => Err(ToolError::unknown(anyhow::anyhow!(
-                            "Unknown tool '{}'. Use an available tool.",
-                            handle_tool_call.name()
-                        ))),
-                    }
-                }
-                .instrument(tool_span.clone()),
-            );
-
-            handles.push((handle, tool_call, tool_span));
-        }
-
-        let mut terminal_error = None;
-        let mut feedback_calls = Vec::new();
-        let mut control_stop = false;
-        for (handle, tool_call, tool_span) in handles {
-            let mut output = handle
-                .await
-                .map_err(|err| AgentError::ToolFailedToJoin(tool_call.name().to_string(), err))?;
-
-            invoke_hooks!(AfterTool, self, &tool_call, &mut output);
-
-            if let Err(error) = output {
-                let failed = ToolOutput::fail(error.to_string());
-                tool_span.in_scope(|| trace_tool_output(tool_call, &failed));
-                let stop = self.tool_calls_over_limit(tool_call);
-                if stop {
-                    tracing::error!(?error, "Tool call failed, retry limit reached: {error}",);
-                } else {
-                    tracing::warn!(
-                        ?error,
-                        tool_call = ?tool_call,
-                        "Tool call failed, retrying",
-                    );
-                }
-                self.add_message(ChatMessage::ToolOutput(tool_call.clone(), failed))
-                    .await?;
-                if stop && terminal_error.is_none() {
-                    // Already dispatched calls must still have their results recorded in order.
-                    terminal_error = Some((tool_call, AgentError::from(error)));
-                }
+            if let Some(task) = agent.interrupted.tools.remove(tool_call) {
+                handles.push_back((tool_call, task));
                 continue;
             }
+            handles.push_back((tool_call, agent.dispatch_tool(tool_call).await));
+        }
 
-            let output = output?;
-            tool_span.in_scope(|| trace_tool_output(tool_call, &output));
-            control_stop |=
-                output.is_stop() || output.is_feedback_required() || output.is_agent_failed();
-            self.handle_control_tools(tool_call, &output).await;
-
-            // Feedback leaves the call open until the user responds.
-            if output.is_feedback_required() {
-                feedback_calls.push(tool_call);
-            } else {
-                self.add_message(ChatMessage::ToolOutput(tool_call.to_owned(), output))
-                    .await?;
+        agent.interrupted.tools.clear();
+        let mut feedback_calls = Vec::new();
+        let mut control_stop = agent.interrupted.stopped;
+        while let Some((call, task)) = handles.front_mut() {
+            let tool_call = *call;
+            let span = task.span.clone();
+            let output = match task.finish(agent, tool_call).await {
+                Ok(output) => output,
+                Err(err) => {
+                    handles.pop_front();
+                    return Err(AgentError::ToolFailedToJoin(
+                        tool_call.name().to_owned(),
+                        err,
+                    ));
+                }
+            };
+            match output {
+                Err(error) => {
+                    let failed = ToolOutput::fail(error.to_string());
+                    span.in_scope(|| trace_tool_output(tool_call, &failed));
+                    agent
+                        .add_message(ChatMessage::ToolOutput(tool_call.clone(), failed))
+                        .await?;
+                    if agent.tool_calls_over_limit(tool_call) {
+                        tracing::error!(?error, "Tool call failed, retry limit reached: {error}");
+                        // Still record the rest of the batch in order.
+                        if agent.interrupted.terminal_error.is_none()
+                            && let Some(Err(error)) = task.output.take()
+                        {
+                            agent.interrupted.terminal_error =
+                                Some(Box::new((tool_call.clone(), error)));
+                        }
+                    } else {
+                        tracing::warn!(?error, tool_call = ?tool_call, "Tool call failed, retrying");
+                    }
+                }
+                Ok(output) => {
+                    span.in_scope(|| trace_tool_output(tool_call, output));
+                    control_stop |= output.is_stop()
+                        || output.is_feedback_required()
+                        || output.is_agent_failed();
+                    agent.handle_control_tools(tool_call, output).await;
+                    if output.is_feedback_required() {
+                        feedback_calls.push(tool_call);
+                    } else {
+                        agent
+                            .add_message(ChatMessage::ToolOutput(tool_call.clone(), output.clone()))
+                            .await?;
+                    }
+                }
             }
+            handles.pop_front();
         }
 
         // An intentional control stop or feedback suspension takes priority over retry limits.
-        if let Some((tool_call, error)) = terminal_error
+        if let Some(failure) = agent.interrupted.terminal_error.take()
             && !control_stop
         {
-            self.stop(StopReason::ToolCallsOverLimit(tool_call.to_owned()))
-                .await;
-            return Err(error);
+            let (tool_call, error) = *failure;
+            agent.stop(StopReason::ToolCallsOverLimit(tool_call)).await;
+            return Err(error.into());
         }
 
         Ok(feedback_calls)
+    }
+
+    async fn dispatch_tool(&mut self, tool_call: &ToolCall) -> DispatchedTool {
+        let tool = self.find_tool_by_name(tool_call.name());
+        if tool.is_some() {
+            tracing::info!("Calling tool `{}`", tool_call.name());
+        } else {
+            tracing::warn!("Tool {} not found", tool_call.name());
+        }
+
+        let context: Arc<dyn AgentContext> = Arc::clone(&self.context);
+
+        invoke_hooks!(BeforeTool, self, tool_call);
+
+        let tool_span =
+            tracing::info_span!("tool", "otel.name" = format!("tool.{}", tool_call.name()),)
+                .or_current();
+
+        let handle_tool_call = tool_call.clone();
+        let handle = tokio::spawn(
+            async move {
+                match tool {
+                    Some(tool) => tool.invoke(&*context, &handle_tool_call).await,
+                    None => Err(ToolError::unknown(anyhow::anyhow!(
+                        "Unknown tool '{}'. Use an available tool.",
+                        handle_tool_call.name()
+                    ))),
+                }
+            }
+            .instrument(tool_span.clone()),
+        );
+
+        DispatchedTool {
+            handle,
+            span: tool_span,
+            output: None,
+            after_tool_done: false,
+        }
     }
 
     fn find_tool_by_name(&self, tool_name: &str) -> Option<Box<dyn Tool>> {
@@ -876,15 +957,26 @@ impl Agent {
     /// Return whether the previous turn stopped without a new query to answer.
     async fn resume_pending_tools(&mut self) -> Result<bool, AgentError> {
         let pending = pending_tool_calls(&self.history().await?);
+        if !self.interrupted.tools.is_empty()
+            && !pending
+                .iter()
+                .any(|call| self.interrupted.tools.contains_key(call))
+        {
+            // The caller has replaced or resolved the interrupted history.
+            self.interrupted = InterruptedBatch::default();
+        }
         if pending.is_empty() {
             return Ok(false);
         }
 
         // Run pending tools like any other tools. Restore the previous state
         // on exit (including cancellation) unless a tool or hook stopped us.
-        let previous = std::mem::replace(&mut self.state, state::State::Running);
+        let previous = (!self.interrupted.stopped)
+            .then(|| std::mem::replace(&mut self.state, state::State::Running));
         let mut agent = scopeguard::guard(self, |agent| {
-            if agent.is_running() {
+            if agent.is_running()
+                && let Some(previous) = previous
+            {
                 agent.state = previous;
             }
         });
@@ -1014,6 +1106,9 @@ fn trace_tool_output(tool_call: &ToolCall, output: &ToolOutput) {
 
 #[cfg(test)]
 mod unknown_tool_tests;
+
+#[cfg(test)]
+mod resume_tests;
 
 #[cfg(test)]
 mod tests {
