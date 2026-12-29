@@ -48,6 +48,50 @@ fn call(name: &str, id: &str) -> ToolCall {
     ToolCall::builder().name(name).id(id).build().unwrap()
 }
 
+#[tokio::test]
+async fn parallel_executions_keep_their_own_results_for_the_same_call_id() {
+    let payment = call("charge", "invoice");
+    let mut first = ToolExecution::default();
+    let mut second = ToolExecution::default();
+    let first_charge = Charge {
+        receipt: Some("first".into()),
+        ..Charge::default()
+    };
+    let second_charge = Charge {
+        receipt: Some("second".into()),
+        ..Charge::default()
+    };
+    let context = Arc::new(crate::DefaultContext::default());
+    first.dispatch(
+        &payment,
+        Some(Box::new(first_charge.clone())),
+        context.clone(),
+    );
+    second.dispatch(&payment, Some(Box::new(second_charge.clone())), context);
+    tokio::join!(
+        first_charge.started.notified(),
+        second_charge.started.notified()
+    );
+
+    second_charge.release.notify_one();
+    assert_eq!(
+        second
+            .join(&payment)
+            .await
+            .unwrap()
+            .output
+            .as_ref()
+            .unwrap(),
+        &ToolOutput::text("second")
+    );
+    assert!(futures_util::poll!(Box::pin(first.join(&payment))).is_pending());
+    first_charge.release.notify_one();
+    assert_eq!(
+        first.join(&payment).await.unwrap().output.as_ref().unwrap(),
+        &ToolOutput::text("first")
+    );
+}
+
 async fn pending(builder: &mut AgentBuilder, calls: Vec<ToolCall>) -> Agent {
     let agent = builder
         .llm(&MockChatCompletion::new())

@@ -480,7 +480,7 @@ impl Agent {
             self.pending_user_messages.push_back(query);
         }
 
-        match tool_execution::resume(self).await? {
+        match self.resume_tools().await? {
             Resume::Ready => {}
             _ if self.pending_user_messages.is_empty() => return Ok(()),
             Resume::AwaitingFeedback => return Err(AgentError::UnfulfilledToolCalls),
@@ -524,7 +524,7 @@ impl Agent {
                 break;
             }
 
-            if tool_execution::run_pending(self, &messages).await? {
+            if self.run_pending_tools(&messages).await? {
                 continue;
             }
 
@@ -628,7 +628,7 @@ impl Agent {
         }
 
         if let Some(tool_calls) = response.tool_calls {
-            tool_execution::run(self, &tool_calls).await?;
+            self.run_tools(&tool_calls).await?;
         }
 
         invoke_hooks!(AfterEach, self);

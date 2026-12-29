@@ -79,7 +79,7 @@ async fn unknown_tools_use_ordered_results_and_hooks() {
         0,
     );
 
-    run(&mut agent, &calls).await.unwrap();
+    agent.run_tools(&calls).await.unwrap();
 
     let expected_ids = calls
         .iter()
@@ -128,7 +128,7 @@ async fn unknown_tool_retries_ignore_call_ids_and_finish_the_batch() {
 
         for attempt in 0..=limit {
             let calls = calls(&["bash", "shell_command"], attempt);
-            let result = run(&mut agent, &calls).await;
+            let result = agent.run_tools(&calls).await;
             let history = agent.history().await.unwrap();
             assert_eq!(history.len(), 2 * (attempt + 1));
             for (message, call) in history[history.len() - 2..].iter().zip(&calls) {
@@ -180,12 +180,12 @@ async fn retry_limits_preserve_control_results_in_either_order() {
                     .build()
                     .unwrap();
                 for attempt in 0..limit {
-                    run(&mut agent, &calls(&["bash"], attempt)).await.unwrap();
+                    agent.run_tools(&calls(&["bash"], attempt)).await.unwrap();
                 }
                 let calls = calls(&names, limit);
                 let control = calls.iter().find(|call| call.name() == "control").unwrap();
 
-                run(&mut agent, &calls).await.unwrap();
+                agent.run_tools(&calls).await.unwrap();
 
                 let expected_reason = match &output {
                     ToolOutput::Stop(_) => StopReason::RequestedByTool(control.clone(), None),
@@ -259,7 +259,7 @@ async fn unknown_tools_preserve_approval_suspension() {
         .add_message(ChatMessage::Assistant(None, Some(calls.clone())))
         .await
         .unwrap();
-    run(&mut agent, &calls).await.unwrap();
+    agent.run_tools(&calls).await.unwrap();
 
     let (pending, _) = agent.stop_reason().unwrap().as_feedback_required().unwrap();
     assert_eq!(pending, &calls[1]);
@@ -427,7 +427,7 @@ async fn mixed_batches_resume_only_unanswered_approval_calls() {
                     .add_message(ChatMessage::Assistant(None, Some(calls.clone())))
                     .await
                     .unwrap();
-                run(&mut agent, &calls).await.unwrap();
+                agent.run_tools(&calls).await.unwrap();
                 let (pending, _) = agent.stop_reason().unwrap().as_feedback_required().unwrap();
                 let pending = pending.clone();
                 let feedback = if approved {
@@ -499,7 +499,7 @@ async fn unknown_tools_preserve_stop_results() {
         .unwrap();
     let calls = calls(&["bash", "stop", "unavailable"], 0);
 
-    run(&mut agent, &calls).await.unwrap();
+    agent.run_tools(&calls).await.unwrap();
 
     let (stopped_by, _) = agent.stop_reason().unwrap().as_requested_by_tool().unwrap();
     assert_eq!(stopped_by, &calls[1]);
