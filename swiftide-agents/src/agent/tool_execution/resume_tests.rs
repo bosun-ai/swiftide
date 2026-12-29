@@ -350,3 +350,149 @@ async fn approving_a_later_call_preserves_the_stop_already_in_history() {
         ))
     );
 }
+
+#[tokio::test]
+async fn feedback_from_a_hook_does_not_repeat_a_completed_charge() {
+    let charge = Charge::default();
+    charge.release.notify_one();
+    let waiting = Arc::new(Notify::new());
+    let signal = waiting.clone();
+    let pause = Arc::new(AtomicBool::new(true));
+    let mut builder = Agent::builder();
+    builder
+        .add_tool(charge.clone())
+        .after_tool(
+            |_: &mut Agent, _: &ToolCall, result: &mut Result<ToolOutput, ToolError>| {
+                *result = Ok(ToolOutput::feedback_required(None));
+                Box::pin(async { Ok(()) })
+            },
+        )
+        .after_tool(
+            move |_: &mut Agent, _: &ToolCall, result: &mut Result<ToolOutput, ToolError>| {
+                if pause.swap(false, Ordering::SeqCst) {
+                    signal.notify_one();
+                    return Box::pin(std::future::pending());
+                }
+                assert!(matches!(result, Ok(ToolOutput::FeedbackRequired(_))));
+                *result = Ok(ToolOutput::stop());
+                Box::pin(async { Ok(()) })
+            },
+        );
+    let mut agent = pending(&mut builder, vec![call("charge", "invoice")]).await;
+    cancel_at(&mut agent, &waiting).await;
+    agent.run().await.unwrap();
+    assert_eq!(charge.count.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn approval_still_takes_priority_over_a_retry_error_after_cancellation() {
+    let action = MockTool::new("action");
+    action.expect_invoke_ok(ToolOutput::text("approved"), None);
+    let slow = Charge {
+        receipt: Some("paid".into()),
+        ..Charge::default()
+    };
+    let approval = call("action", "two");
+    let waiting = Arc::new(Notify::new());
+    let signal = waiting.clone();
+    let pause = Arc::new(AtomicBool::new(true));
+    slow.release.notify_one();
+    let mut agent = pending(
+        Agent::builder()
+            .add_tool(ApprovalRequired::new(action))
+            .add_tool(slow.clone())
+            .after_tool(
+                move |_: &mut Agent, call: &ToolCall, _: &mut Result<ToolOutput, ToolError>| {
+                    if call.name() == "charge" && pause.swap(false, Ordering::SeqCst) {
+                        signal.notify_one();
+                        return Box::pin(std::future::pending());
+                    }
+                    Box::pin(async { Ok(()) })
+                },
+            ),
+        vec![
+            call("missing", "one"),
+            approval.clone(),
+            call("charge", "three"),
+        ],
+    )
+    .await;
+    let context = agent.context.clone();
+    cancel_at(&mut agent, &waiting).await;
+    assert!(
+        agent
+            .stop_reason()
+            .is_some_and(StopReason::is_feedback_required)
+    );
+    context
+        .feedback_received(&approval, &ToolFeedback::approved())
+        .await
+        .unwrap();
+    assert!(matches!(agent.resume_tools().await.unwrap(), Resume::Ready));
+    assert_eq!(agent.history().await.unwrap().len(), 4);
+}
+
+#[derive(Default, Debug)]
+struct DelayedReceipt {
+    messages: std::sync::Mutex<Vec<ChatMessage>>,
+    saving: Arc<Notify>,
+    pause: AtomicBool,
+    persist_first: bool,
+}
+
+#[async_trait::async_trait]
+impl swiftide_core::MessageHistory for DelayedReceipt {
+    async fn history(&self) -> anyhow::Result<Vec<ChatMessage>> {
+        Ok(self.messages.lock().unwrap().clone())
+    }
+    async fn overwrite(&self, messages: Vec<ChatMessage>) -> anyhow::Result<()> {
+        *self.messages.lock().unwrap() = messages;
+        Ok(())
+    }
+    async fn push_owned(&self, item: ChatMessage) -> anyhow::Result<()> {
+        if matches!(item, ChatMessage::ToolOutput(..)) && self.pause.swap(false, Ordering::SeqCst) {
+            if self.persist_first {
+                self.messages.lock().unwrap().push(item);
+            }
+            self.saving.notify_one();
+            return std::future::pending().await;
+        }
+        self.messages.lock().unwrap().push(item);
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_cancelled_history_write_counts_each_failure_once() {
+    for persist_first in [true, false] {
+        let saving = Arc::new(Notify::new());
+        let mut context = crate::DefaultContext::default();
+        context.with_message_history(DelayedReceipt {
+            saving: saving.clone(),
+            pause: AtomicBool::new(true),
+            persist_first,
+            ..DelayedReceipt::default()
+        });
+        let mut agent = Agent::builder()
+            .context(context)
+            .llm(&MockChatCompletion::new())
+            .no_system_prompt()
+            .tool_retry_limit(1)
+            .build()
+            .unwrap();
+        agent
+            .add_message(ChatMessage::Assistant(
+                None,
+                Some(vec![call("missing", "one")]),
+            ))
+            .await
+            .unwrap();
+        cancel_at(&mut agent, &saving).await;
+        assert!(matches!(agent.resume_tools().await.unwrap(), Resume::Ready));
+        assert_eq!(agent.history().await.unwrap().len(), 2);
+        assert!(matches!(
+            agent.run_tools(&[call("missing", "two")]).await,
+            Err(AgentError::ToolError(_))
+        ));
+    }
+}

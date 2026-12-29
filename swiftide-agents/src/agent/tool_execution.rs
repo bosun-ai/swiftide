@@ -24,12 +24,14 @@ use tracing::{Instrument, debug};
 pub(super) struct ToolExecution {
     retries: HashMap<u64, usize>,
     tools: HashMap<Arc<ToolCall>, DispatchedTool>,
-    stopped: bool,
+    control: Resume,
     terminal_error: Option<Box<(ToolCall, ToolError)>>,
 }
 
 /// The loop decides whether a queued user message can start a new turn.
+#[derive(Default)]
 pub(super) enum Resume {
+    #[default]
     Ready,
     Stopped,
     AwaitingFeedback,
@@ -46,8 +48,8 @@ impl Agent {
 
         // Keep an earlier sibling's stop. Otherwise run the pending calls with
         // normal stop semantics, restoring the old state on cancellation.
-        let previous =
-            (!self.execution.stopped).then(|| std::mem::replace(&mut self.state, State::Running));
+        let previous = (!matches!(self.execution.control, Resume::Stopped))
+            .then(|| std::mem::replace(&mut self.state, State::Running));
         let mut agent = scopeguard::guard(self, |agent| {
             if agent.is_running()
                 && let Some(previous) = previous
@@ -98,7 +100,17 @@ impl Agent {
         // and return unfinished work to this instance even on cancellation.
         let execution = std::mem::take(&mut self.execution);
         let mut guard = scopeguard::guard((self, execution), |(agent, mut execution)| {
-            execution.interrupted(agent.stop_reason());
+            if execution.tools.is_empty() {
+                execution.reset_batch();
+            } else if let Some(reason) = agent.stop_reason() {
+                // Both stops take priority over a retry error. Only feedback
+                // lets the same batch continue after approval.
+                execution.control = if reason.is_feedback_required() {
+                    Resume::AwaitingFeedback
+                } else {
+                    Resume::Stopped
+                };
+            }
             agent.execution = execution;
         });
         let (agent, execution) = &mut *guard;
@@ -116,13 +128,14 @@ impl Agent {
         }
 
         let mut feedback = Vec::new();
-        let mut control_stop = execution.stopped;
         for call in calls {
             let result = execution.join(call).await?;
             invoke_hooks!(AfterTool from result.next_hook, *agent, call, &mut result.output);
-            let output = result.message(call);
+            let (output, failure) = result.message(call);
+            if let Some(error) = failure {
+                execution.failed(call, error, agent.tool_retry_limit);
+            }
             if let Some(reason) = stop_reason(call, &output) {
-                control_stop = true;
                 agent.stop(reason).await;
             }
             if output.is_feedback_required() {
@@ -132,10 +145,12 @@ impl Agent {
                     .add_message(ChatMessage::ToolOutput(call.clone(), output))
                     .await?;
             }
-            execution.recorded(call, agent.tool_retry_limit);
+            execution.tools.remove(call);
         }
 
-        if let Some((call, error)) = execution.finish(control_stop) {
+        if !agent.is_stopped()
+            && let Some((call, error)) = execution.finish()
+        {
             agent.stop(StopReason::ToolCallsOverLimit(call)).await;
             return Err(error.into());
         }
@@ -152,26 +167,30 @@ struct ToolResult {
     span: tracing::Span,
     output: Result<ToolOutput, ToolError>,
     next_hook: usize,
+    requested_feedback: bool,
 }
 
 impl ToolResult {
-    fn message(&self, call: &ToolCall) -> ToolOutput {
-        // Keep the original result until the history write succeeds.
-        let message = match &self.output {
-            Ok(output) => output.clone(),
-            Err(error) => ToolOutput::fail(error.to_string()),
+    fn message(&mut self, call: &ToolCall) -> (ToolOutput, Option<ToolError>) {
+        // Count a failure before awaiting history. Cache its message so a
+        // cancelled write can be retried without counting the error twice.
+        let (message, failure) = match &self.output {
+            Ok(output) => (output.clone(), None),
+            Err(error) => {
+                let message = ToolOutput::fail(error.to_string());
+                let failure = std::mem::replace(&mut self.output, Ok(message.clone())).err();
+                (message, failure)
+            }
         };
         self.span.in_scope(|| trace_tool_output(call, &message));
-        message
+        (message, failure)
     }
 }
 
 impl ToolExecution {
-    fn interrupted(&mut self, reason: Option<&StopReason>) {
-        self.stopped = !self.tools.is_empty() && reason.is_some_and(|r| !r.is_feedback_required());
-        if self.tools.is_empty() {
-            self.terminal_error = None;
-        }
+    fn reset_batch(&mut self) {
+        self.control = Resume::Ready;
+        self.terminal_error = None;
     }
 
     async fn join(&mut self, call: &ToolCall) -> Result<&mut ToolResult, AgentError> {
@@ -192,14 +211,7 @@ impl ToolExecution {
         }
     }
 
-    // Count failures only once their history write succeeds.
-    fn recorded(&mut self, call: &ToolCall, limit: usize) {
-        let Some(DispatchedTool::Finished(ToolResult {
-            output: Err(error), ..
-        })) = self.tools.remove(call)
-        else {
-            return;
-        };
+    fn failed(&mut self, call: &ToolCall, error: ToolError, limit: usize) {
         if self.over_limit(call, limit) {
             tracing::error!(?error, "Tool call failed, retry limit reached: {error}");
             self.terminal_error
@@ -209,10 +221,10 @@ impl ToolExecution {
         }
     }
 
-    fn finish(&mut self, control_stop: bool) -> Option<(ToolCall, ToolError)> {
+    fn finish(&mut self) -> Option<(ToolCall, ToolError)> {
         self.terminal_error
             .take()
-            .filter(|_| !control_stop)
+            .filter(|_| matches!(self.control, Resume::Ready))
             .map(|failure| *failure)
     }
 
@@ -234,15 +246,17 @@ impl ToolExecution {
         let open: HashSet<_> = pending.iter().collect();
         self.tools.retain(|call, _| open.contains(call.as_ref()));
         if self.tools.is_empty() {
-            self.stopped = false;
-            self.terminal_error = None;
+            self.reset_batch();
         }
     }
 
+    // A hook can turn an already completed action into a feedback request.
+    // Only the tool itself can tell us it paused before acting.
     fn needs_dispatch(&self, call: &ToolCall) -> bool {
         matches!(
             self.tools.get(call),
             None | Some(DispatchedTool::Finished(ToolResult {
+                requested_feedback: true,
                 output: Ok(ToolOutput::FeedbackRequired(_)),
                 ..
             }))
@@ -278,6 +292,7 @@ impl ToolExecution {
                     ))),
                 };
                 ToolResult {
+                    requested_feedback: matches!(output, Ok(ToolOutput::FeedbackRequired(_))),
                     output,
                     span,
                     next_hook: 0,
