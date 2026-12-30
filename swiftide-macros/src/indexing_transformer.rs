@@ -53,7 +53,9 @@ pub(crate) fn indexing_transformer_impl(args: TokenStream, input: ItemStruct) ->
     let default_prompt_fn = match &args.default_prompt_file {
         Some(file) => quote! {
             fn default_prompt() -> hidden::Prompt {
-                include_str!(#file).into()
+                static TEMPLATE: ::std::sync::LazyLock<hidden::Prompt> =
+                    ::std::sync::LazyLock::new(|| hidden::Prompt::from_static_template(include_str!(#file)));
+                TEMPLATE.clone()
             }
         },
         None => quote! {},

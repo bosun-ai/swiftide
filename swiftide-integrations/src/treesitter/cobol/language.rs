@@ -11,21 +11,20 @@ use crate::treesitter::{
     syntax::{Queries, TreeSitter},
 };
 
+static QUERIES: Queries = Queries::new(DEFS, REFS).with_collector(symbols);
+
 #[derive(Debug)]
 pub(in crate::treesitter) struct Cobol;
 
 impl LanguageSupport for Cobol {
     fn syntax(&self) -> &TreeSitter {
-        &TreeSitter {
+        static SYNTAX: TreeSitter = TreeSitter {
             grammar: || arborium_cobol::language().into(),
             extensions: super::EXTENSIONS,
-            queries: Some(Queries {
-                definitions: DEFS,
-                references: REFS,
-                collect: symbols,
-            }),
+            queries: Some(&QUERIES),
             omit: None,
-        }
+        };
+        &SYNTAX
     }
 
     fn parse<'a>(&self, code: &'a str) -> Result<CodeTree<'a>> {

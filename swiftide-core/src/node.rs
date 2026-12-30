@@ -248,7 +248,12 @@ impl Node<String> {
     /// Embeddable data mapped to their `EmbeddedField`.
     pub fn as_embeddables(&self) -> Vec<(EmbeddedField, String)> {
         // TODO: Cow and borrow the inner data + generic
-        let mut embeddables = Vec::new();
+        let capacity = match self.embed_mode {
+            EmbedMode::SingleWithMetadata => 1,
+            EmbedMode::PerField => 1 + self.metadata.field_count(),
+            EmbedMode::Both => 2 + self.metadata.field_count(),
+        };
+        let mut embeddables = Vec::with_capacity(capacity);
 
         if self.embed_mode == EmbedMode::SingleWithMetadata || self.embed_mode == EmbedMode::Both {
             embeddables.push((EmbeddedField::Combined, self.combine_chunk_with_metadata()));
@@ -276,21 +281,26 @@ impl Node<String> {
     ///
     /// A string representing the embeddable format of the node.
     fn combine_chunk_with_metadata(&self) -> String {
-        // Metadata formatted by newlines joined with the chunk
-        let metadata = self
-            .metadata
-            .embeddable()
-            .map(|(k, v)| {
-                let v = v
-                    .as_str()
-                    .map_or_else(|| v.to_string(), ToString::to_string);
+        use std::fmt::Write as _;
 
-                format!("{k}: {v}")
-            })
-            .collect::<Vec<String>>()
-            .join("\n");
-
-        format!("{}\n{}", metadata, self.chunk)
+        let mut text = String::new();
+        for (key, value) in self.metadata.embeddable() {
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(key);
+            text.push_str(": ");
+            if let Some(value) = value.as_str() {
+                text.push_str(value);
+            } else {
+                write!(text, "{value}").expect("writing to a String cannot fail");
+            }
+        }
+        text.reserve_exact(self.chunk.len() + 1);
+        // The leading newline for empty metadata is part of the model input.
+        text.push('\n');
+        text.push_str(&self.chunk);
+        text
     }
 }
 
@@ -363,6 +373,20 @@ impl Into<String> for EmbeddedField {
 mod tests {
     use super::*;
     use test_case::test_case;
+
+    #[test]
+    fn combined_text_preserves_order_json_and_the_empty_separator() {
+        let mut node = TextNode::new("café");
+        assert_eq!(node.combine_chunk_with_metadata(), "\ncafé");
+        node.metadata.bind_to_text(&node.chunk);
+        assert_eq!(node.combine_chunk_with_metadata(), "\ncafé");
+        node.metadata.insert("z", serde_json::json!([1, true]));
+        node.metadata.insert("a", "hello");
+        assert_eq!(
+            node.combine_chunk_with_metadata(),
+            "a: hello\nz: [1,true]\ncafé"
+        );
+    }
 
     #[test]
     fn text_identity_survives_storage_without_changing_embedding_inputs() {

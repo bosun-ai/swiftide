@@ -52,6 +52,10 @@ impl Metadata {
         uuid::Uuid::new_v3(&uuid::Uuid::NAMESPACE_OID, text.as_bytes()).to_string()
     }
 
+    pub(crate) fn field_count(&self) -> usize {
+        self.inner.len()
+    }
+
     pub(crate) fn embeddable(&self) -> impl Iterator<Item = (&String, &serde_json::Value)> {
         self.iter().filter(|(key, _)| *key != Self::SOURCE_ID)
     }
