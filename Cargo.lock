@@ -5363,6 +5363,7 @@ dependencies = [
  "dhat",
  "futures-util",
  "serde_json",
+ "stats_alloc",
  "swiftide-core",
  "swiftide-indexing",
  "swiftide-integrations",
@@ -10196,6 +10197,12 @@ dependencies = [
  "num-traits",
  "rand 0.8.8",
 ]
+
+[[package]]
+name = "stats_alloc"
+version = "0.1.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5c0e04424e733e69714ca1bbb9204c1a57f09f5493439520f9f68c132ad25eec"
 
 [[package]]
 name = "std_prelude"
