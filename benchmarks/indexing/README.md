@@ -143,3 +143,18 @@ Use `--enforce` locally to test the limits.
 CI fails on broken measurements only. After ten master runs and repeated
 unchanged runs, calibrate each metric before enabling gates in a separate PR.
 Confirm timing regressions with a second run and keep noisy cases advisory.
+
+### Streaming memory
+
+Run `cargo run --locked --release -p indexing-benchmarks --bin indexing-soak -- pipeline 10240`.
+Use `errors` for 50% filtered failures or `cache` for unique cache misses.
+Each process generates documents lazily and checks output and cache write counts.
+The pipeline produces four chunks per document, embeds 32 at a time and stores
+one at a time. At each sample, four times sources minus outputs gives the
+number of outstanding chunks. The sink discards results.
+
+CI compares 1,024 and 10,240 documents. Warm heap is live allocator bytes
+after reading the first sixteenth of the input. The maximum excludes startup
+and the final drain. Sampling can miss transient spikes. Linux peak RSS covers
+the whole process including final cache writes and allocator reuse. Download
+the indexing artifact for CSVs including the final sample after completion.

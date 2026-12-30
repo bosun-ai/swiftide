@@ -23,6 +23,7 @@ futures-util.workspace = true
 serde_json.workspace = true
 temp-dir.workspace = true
 dhat = "0.3.3"
+stats_alloc = "0.1.10"
 
 [dev-dependencies]
 criterion = { workspace = true, features = ["html_reports", "plotters", "async_tokio"] }
@@ -38,3 +39,8 @@ bench = false
 
 [lints]
 workspace = true
+
+[[bin]]
+name = "indexing-soak"
+path = "src/soak.rs"
+bench = false

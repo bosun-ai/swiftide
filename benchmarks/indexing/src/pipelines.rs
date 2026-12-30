@@ -20,9 +20,9 @@ use uuid::Uuid;
 use super::{Model, Sink, document, transformers::source};
 
 #[derive(Debug, Clone, Default)]
-struct Cache {
+pub struct Cache {
     hit: bool,
-    writes: Arc<AtomicUsize>,
+    pub writes: Arc<AtomicUsize>,
 }
 
 #[async_trait]
