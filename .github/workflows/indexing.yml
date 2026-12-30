@@ -103,9 +103,14 @@ jobs:
             target/criterion
           if-no-files-found: error
 
+      - name: Check streaming heap growth
+        run: python3 benchmarks/indexing/soak.py --check
+
   comment:
     needs: measure
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
+    if: >-
+      !cancelled() && needs.measure.outputs.summary != '' &&
+      github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
     runs-on: ubuntu-24.04
     permissions:
       pull-requests: write
@@ -125,7 +130,7 @@ jobs:
             const url = process.env.GITHUB_SERVER_URL + '/' + owner + '/' + repo + '/actions/runs/' + context.runId
             const body = [
               marker, '## Indexing performance', '',
-              '[Results and charts](' + url + ') for ' + pr.head.sha.slice(0, 8) + ' · Advisory only', '',
+              '[Results and charts](' + url + ') for ' + pr.head.sha.slice(0, 8) + ' · Streaming heap growth is checked separately', '',
               report.replace('## Indexing performance', '').trim()
             ].join('\n')
             const comments = await github.paginate(github.rest.issues.listComments, {owner, repo, issue_number, per_page: 100})
