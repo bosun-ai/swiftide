@@ -25,6 +25,9 @@ permissions:
 
 jobs:
   measure:
+    permissions:
+      contents: read
+      actions: read
     outputs:
       summary: ${{ steps.report.outputs.summary }}
     runs-on: ubuntu-24.04
@@ -47,6 +50,9 @@ jobs:
       - name: Compare with published timings and reviewed heap budgets
         id: report
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           if git fetch --depth=1 origin refs/heads/gh-pages && git show FETCH_HEAD:dev/bench/data.js > target/history.js; then
             history=(--history target/history.js)
@@ -54,7 +60,16 @@ jobs:
             echo "::warning::Benchmark history unavailable"
             history=()
           fi
-          python3 benchmarks/indexing/compare.py "${history[@]}" | tee target/report.md >> "$GITHUB_STEP_SUMMARY"
+          # Reuse an existing run for stacked PRs while master history builds.
+          base=()
+          if [[ -n "$BASE_SHA" ]]; then
+            runs="repos/$GITHUB_REPOSITORY/actions/workflows/indexing.yml/runs"
+            run=$(gh api "$runs?head_sha=$BASE_SHA&status=success" --jq '.workflow_runs[0].id // empty') || run=
+            if [[ -n "$run" ]] && gh run download "$run" -n indexing -D target/base; then
+              base=(--base target/base/indexing.json)
+            fi
+          fi
+          python3 benchmarks/indexing/compare.py "${history[@]}" "${base[@]}" | tee target/report.md >> "$GITHUB_STEP_SUMMARY"
           {
             echo "summary<<END_REPORT"
             cat target/report.md
@@ -92,15 +107,11 @@ jobs:
             if (pr.state !== 'open' || pr.head.sha !== context.payload.pull_request.head.sha) return
             const marker = '<!-- swiftide-indexing-performance -->'
             const report = process.env.REPORT
-            const flagged = report.split('\n').filter(line => line.startsWith('| ') && line.includes('⚠'))
             const url = process.env.GITHUB_SERVER_URL + '/' + owner + '/' + repo + '/actions/runs/' + context.runId
-            const baseline = report.includes('(new)') ? 'Rows marked **new** need five compatible master runs for timing comparisons.' : ''
             const body = [
               marker, '## Indexing performance', '',
               '[Results and charts](' + url + ') for ' + pr.head.sha.slice(0, 8) + ' · Advisory only', '',
-              flagged.length ? 'Above proposed limits: ' + flagged.map(row => row.split('|')[1].trim()).join(', ') : 'No measured regressions above the proposed limits.',
-              baseline, '', '<details><summary>Timings and heap usage</summary>', '',
-              report.replace('## Indexing performance', '').trim(), '', '</details>'
+              report.replace('## Indexing performance', '').trim()
             ].join('\n')
             const comments = await github.paginate(github.rest.issues.listComments, {owner, repo, issue_number, per_page: 100})
             const prior = comments.find(c => c.user.login === 'github-actions[bot]' && c.body.startsWith(marker))
