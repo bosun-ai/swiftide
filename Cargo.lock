@@ -3866,8 +3866,7 @@ dependencies = [
 [[package]]
 name = "eventsource-stream"
 version = "0.2.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "74fef4569247a5f429d9156b9d0a2599914385dd189c539334c625d8099d90ab"
+source = "git+https://github.com/BrianHung/eventsource-stream?rev=665393df292ced43b7932b67d54c79a68bebe301#665393df292ced43b7932b67d54c79a68bebe301"
 dependencies = [
  "futures-core",
  "nom 7.1.3",
