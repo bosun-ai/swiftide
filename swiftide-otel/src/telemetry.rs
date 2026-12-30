@@ -92,9 +92,9 @@ pub async fn request<T>(
     future: impl Future<Output = Result<T, LanguageModelError>>,
 ) -> Result<T, LanguageModelError> {
     if span.is_disabled() {
-        return outside_stream(future).await;
+        return OutsideStream(future).await;
     }
-    outside_stream(future.instrument(span.clone()))
+    OutsideStream(future.instrument(span.clone()))
         .await
         .inspect_err(|err| failed(&span, err))
 }
@@ -105,12 +105,23 @@ scoped_tls::scoped_thread_local!(static STREAM: Option<StreamState>);
 
 // A provider callback can start a separate model request inside a poll.
 // Hide the outer stream for each poll of the nested request, including setup.
-async fn outside_stream<T>(future: impl Future<Output = T>) -> T {
-    if !STREAM.is_set() {
-        return future.await;
+#[pin_project::pin_project]
+struct OutsideStream<F>(#[pin] F);
+
+impl<F: Future> Future for OutsideStream<F> {
+    type Output = F::Output;
+
+    fn poll(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Self::Output> {
+        let future = self.project().0;
+        if STREAM.is_set() {
+            STREAM.set(&None, || future.poll(cx))
+        } else {
+            future.poll(cx)
+        }
     }
-    let mut future = std::pin::pin!(future);
-    std::future::poll_fn(|cx| STREAM.set(&None, || future.as_mut().poll(cx))).await
 }
 
 fn with_stream<T>(f: impl FnOnce(&StreamState) -> T) -> Option<T> {
@@ -150,7 +161,7 @@ pub async fn stream(
     future: impl Future<Output = ChatCompletionStream>,
 ) -> ChatCompletionStream {
     if span.is_disabled() {
-        return outside_stream(future).await;
+        return OutsideStream(future).await;
     }
     let state = StreamState {
         first: Cell::new(true),
@@ -159,7 +170,7 @@ pub async fn stream(
         finished: Cell::new(false),
         latest_usage: Cell::new(None),
     };
-    let inner = outside_stream(future.instrument(state.span.clone())).await;
+    let inner = OutsideStream(future.instrument(state.span.clone())).await;
     let mut inner = Some(inner);
     let mut state = Some(state);
     Box::pin(futures_util::stream::poll_fn(move |cx| {
