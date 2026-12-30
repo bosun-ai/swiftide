@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798474727561,
+  "lastUpdate": 1798638304768,
   "repoUrl": "https://github.com/bosun-ai/swiftide",
   "entries": {
     "Rust Benchmark": [
@@ -41447,6 +41447,114 @@ window.BENCHMARK_DATA = {
             "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
             "value": 2123856,
             "range": "± 3883",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "timonv@gmail.com",
+            "name": "Timon Vonk",
+            "username": "timonv"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e40b310a0269fac22525296ff98e1a40e747c3d1",
+          "message": "fix(agents): reuse dispatched tools after a cancelled resume (#1296)\n\nCancelling `agent.run()` can leave a tool running after the agent stops\nwaiting for it. Previously, resuming the same agent could start that\ntool again. If the tool charged an invoice, the customer could be\ncharged twice. This fixes the [issue raised on\n#1286](https://github.com/bosun-ai/swiftide/pull/1286#discussion_r5036693822).\n\n### How the design changes\n\nThe agent used to manage both the conversation and the details of\nrunning each tool. Those responsibilities are now split.\n\n- **The agent runs the conversation.** It asks the model what to do,\nhands off the tool calls, then decides whether to continue, pause for\napproval, or stop.\n- **The new `tool_execution` module runs the tools.** It handles\nparallel calls, hooks, approvals, and retries. It records results in the\norder the model requested them before handing control back.\n\nEach agent keeps its own running tools and completed results. After\ncancellation it can wait for an existing tool or finish saving its\nresult. A stop or retry error survives even if the last result reached\nhistory just before cancellation.\n\nA tool can pause for approval before it acts. If a hook asks for\nfeedback after the action, the agent records the decision without\nrepeating the action or revealing the output the hook replaced.\n\nThe executor uses call IDs to distinguish parallel actions. The public\n`ToolCall` hash and retry limits still use only the tool name and\narguments.\n\nRecovery works on the same agent instance. Restarting the process loses\nthat in-memory state, and a hook interrupted midway may run again. The\npublic API and stored message format are unchanged.\n\n### How we checked\n\n- The cancellation test ran the tool twice on master and once with this\nfix.\n- The [end-to-end\ntest](https://github.com/bosun-ai/swiftide/blob/fix/resume-dispatched-tools/swiftide-agents/tests/resume_approved_tool.rs)\nstarts with a query and approves a tool that appends a receipt to a\nfile. It cancels after the write, resumes the same agent, and checks for\none receipt, one result with the original call ID, and the correct final\nanswer.\n- The local HTTP test passed with streaming and regular responses. It\nand the 17 recovery tests passed 50 consecutive runs. The same receipt\nscenario passed against live Bifrost with Claude Haiku.\n- The agent and core suites passed with 235 tests and five ignored by\ndefault. Workspace Clippy, formatting and dependency checks passed\nlocally.\n\n### CI dependency fix\n\nThe workspace pins the [proposed upstream\nfix](https://github.com/jpopesculian/eventsource-stream/pull/10) for\n[RUSTSEC-2026-0733](https://rustsec.org/advisories/RUSTSEC-2026-0733.html)\nuntil a patched release is available. The streaming test covers a\nleading UTF-8 byte order mark. The patch applies to this workspace.\nDownstream consumers must manage their own dependency resolution.\n\n<!-- This is an auto-generated comment: release notes by coderabbit.ai\n-->\n<!-- coderabbit-ai-generated:v1 -->\n\n## Summary by CodeRabbit\n\n* **Improvements**\n* Tool calls can run in parallel, with results added to the conversation\nin the correct order.\n* Agent runs can resume after interruptions during tool execution,\nmessage handling, hooks, or approval waits. Completed results and stop\nreasons are preserved, and completed work is not repeated.\n* Agents can continue after a stopped execution when a follow-up query\nis queued.\n* Tool errors remain visible, and repeated failures are limited to the\nconfigured retry threshold.\n* Cancelled model queries and interrupted history updates are handled\nduring resumption.\n<!-- end of auto-generated comment: release notes by coderabbit.ai -->",
+          "timestamp": "2026-12-30T14:34:29+01:00",
+          "tree_id": "3609ad5b7cb28374a14663e2d12792ca4c3397a2",
+          "url": "https://github.com/bosun-ai/swiftide/commit/e40b310a0269fac22525296ff98e1a40e747c3d1"
+        },
+        "date": 1798638302621,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "load_1",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "load_10",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "run_local_pipeline",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redis",
+            "value": 517648,
+            "range": "± 13952",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redb",
+            "value": 150394,
+            "range": "± 2337",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/8",
+            "value": 1583,
+            "range": "± 1936",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/32",
+            "value": 5827,
+            "range": "± 5840",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/128",
+            "value": 22217,
+            "range": "± 21317",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/2",
+            "value": 4146121,
+            "range": "± 23492",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/2",
+            "value": 2076956,
+            "range": "± 6457",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/8",
+            "value": 16585846,
+            "range": "± 49517",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/8",
+            "value": 2083675,
+            "range": "± 6867",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/32",
+            "value": 66445650,
+            "range": "± 248938",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
+            "value": 2099440,
+            "range": "± 8636",
             "unit": "ns/iter"
           }
         ]
