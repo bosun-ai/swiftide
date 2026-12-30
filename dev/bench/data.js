@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798660335752,
+  "lastUpdate": 1798660703121,
   "repoUrl": "https://github.com/bosun-ai/swiftide",
   "entries": {
     "Rust Benchmark": [
@@ -42377,6 +42377,108 @@ window.BENCHMARK_DATA = {
             "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
             "value": 2117177,
             "range": "± 4904",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "timonv@gmail.com",
+            "name": "Timon Vonk",
+            "username": "timonv"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ac0cbc22652e2e8c82bb40388cef0705592be497",
+          "message": "feat(agents): support MCP tools, resources and prompts through one client (#1305)\n\n## What changes\n\nAgents can use one MCP connection for tools, resources and prompts.\nApplications choose prompts and can opt into model-driven resource reads\nwith `with_resource_tools()`. Discovery supports modern servers and\nfalls back to the legacy handshake. Tool results retain structured data\nalongside text.\n\n**Backwards compatibility** — existing `agents::tools::mcp::McpToolbox`\nand `ToolFilter` imports compile with deprecation warnings. The original\nconstructors, mutable configuration, serialized filters, `server:tool`\nnames and `cancel().await?` remain available. I verified the warnings in\na separate Rust caller and added tests for both constructors, dispatch,\nfilters and shutdown.\n\nTo migrate, use `agents::mcp::McpClient::connect`, pass the client to\n`add_toolbox` and filter original tool names with `allow` or `deny`. The\nnew API uses `server_tool` for the agent, so update persisted names when\nswitching.\n\nSwiftide now re-exports `rmcp` so applications can use the same SDK\ntypes as the client. A separate crate with only `swiftide` as a\ndependency compiled with `mcp` for stdio and with `mcp-http` for\nStreamable HTTP and TLS.\n\n```rust\nuse swiftide::agents::mcp::{McpClient, rmcp::transport::TokioChildProcess};\n```\n\n## API compatibility\n\nCompared `68549bd` to `master` at `88a5712` with the release workflow's\n`cargo-semver-checks 0.51.0`. I generated locked rustdoc JSON for each\ncrate with Rust 1.97.1 and `--no-default-features --features mcp`, then\ncompared each pair with both release settings.\n\n| Crate | Minor checks | Patch checks |\n| --- | --- | --- |\n| `swiftide-agents` | 202 passed | 228 passed, 1 failed |\n| `swiftide` | 202 passed | 229 passed |\n\n**Zero major violations.** The only patch failure was\n`type_marked_deprecated` for the old toolbox and filter. The checker\ncalls for a minor release. Consumers that deny deprecation warnings must\nmigrate or explicitly allow those warnings.\n\n## Try the examples\n\nSee the [migration\nguide](https://github.com/bosun-ai/swiftide/blob/68549bdd33d46bbc382a9df921ba81d323461627/README.md#migrate-existing-mcp-agents)\nand [MCP module\ndocs](https://github.com/bosun-ai/swiftide/blob/68549bdd33d46bbc382a9df921ba81d323461627/swiftide-agents/src/mcp/mod.rs).\nThe five MCP rustdoc examples compile, including stdio, Streamable HTTP,\ndirect tool calls, resource reads and applying a prompt.\n\n- [Context without a\nmodel](https://github.com/bosun-ai/swiftide/blob/68549bdd33d46bbc382a9df921ba81d323461627/swiftide-agents/examples/mcp_context.rs)\n— run `cargo run -p swiftide-agents --features mcp --example\nmcp_context` with Node.js 24+ and npm. Verified against Everything\n2.5.1. It added 7 and 6, read text resource 17 and resolved a prompt for\nPortland, Oregon.\n- [Agent with a filtered\ntool](https://github.com/bosun-ai/swiftide/blob/68549bdd33d46bbc382a9df921ba81d323461627/examples/agents_mcp_tools.rs)\n— set `OPENAI_API_KEY` and run `cargo run -p swiftide-examples --example\nagents-mcp`. The model sees only `demo_get-sum` from the server. This\nexample incurs model usage costs.\n\n## Live Bifrost evidence\n\nTested `68549bdd` with `bedrock/claude-sonnet-5-5` through Bifrost and\nan independent [TypeScript MCP\nserver](https://github.com/bosun-ai/swiftide/blob/68549bdd33d46bbc382a9df921ba81d323461627/swiftide-agents/src/mcp/server.mjs)\nusing `@modelcontextprotocol/server@2.3.1`. The invoice data is\nsynthetic. The model chose the calls and arguments.\n\n| Transport | Negotiated MCP revision | Model answer | Result |\n| --- | --- | --- | --- |\n| Legacy stdio | 2025-11-25 | 117, Net 30 | Pass |\n| Streamable HTTP | 2026-07-28 | 117, Net 30 | Pass |\n| Stdio | 2026-07-28 | 117, Net 30 | Pass |\n\n> Use the invoice tool to calculate 13 units at 9 each. Discover the\npayment terms URI using the resource list tool, then read that resource.\nReport only the numeric total and the payment terms in plain text.\n\nCaptured from Swiftide's agent history for Streamable HTTP\n\n```text\ntooluse_aZztw3fkaaPYMOckWjuT9j ledger_invoice_total Some(\"{\\\"price\\\":9,\\\"units\\\":13}\") -> Text(\"Invoice calculated\\n{\\\"total\\\":117}\")\ntooluse_Lfm17xvcOVMmkohU0hJdJA ledger_list_resources Some(\"{}\") -> Text(\"[{\\\"uri\\\":\\\"ledger://terms\\\",\\\"name\\\":\\\"terms\\\"}]\")\ntooluse_Mcbtv5xr9jPiX3V38BoyxC ledger_read_resource Some(\"{\\\"uri\\\":\\\"ledger://terms\\\"}\") -> Text(\"ledger://terms\\nNet 30\")\ntooluse_BBo4Q9Dyyou14J2AwYssf1 stop Some(\"{}\") -> Stop(None)\nFinal answer: 117\n\nPayment terms: Net 30\n```\n\nThe\n[test](https://github.com/bosun-ai/swiftide/blob/68549bdd33d46bbc382a9df921ba81d323461627/swiftide-agents/src/mcp/interop.rs)\nchecks the three tool results and final answer. It separately verifies\nprompt retrieval with arguments, a templated resource read and rejection\nof invalid input. These runs cover client interoperability. They do not\ncertify every MCP capability.\n\n## Reproduce\n\nWith Node installed, set `BIFROST_URL` including `/v1` and\n`BIFROST_API_KEY` in your environment. The live run incurs inference\ncosts.\n\n```sh\nexport MCP_TEST_DIR=$(mktemp -d)\nnpm install --prefix \"$MCP_TEST_DIR\" --ignore-scripts @modelcontextprotocol/server@2.3.1 @modelcontextprotocol/node@2.1.1 zod@4.6.7\nBIFROST_MODEL=bedrock/claude-sonnet-5-5 cargo test --locked -p swiftide-agents --features mcp --lib mcp::interop -- --ignored --nocapture --test-threads=1\n```\n\nThe three live MCP tests passed. A separate run with the MCP model\nendpoint scripted passed all 127 agent tests including opt-in tests. The\nretry regression test failed before the fix and passed afterward. It\nverifies that a server execution error stops an agent with zero retries\nand preserves the message in its history. Formatting, agent Clippy, both\nmigrated examples and the all-features workspace check passed locally\nduring development.\n\n<!-- This is an auto-generated comment: release notes by coderabbit.ai\n-->\n<!-- coderabbit-ai-generated:v1 -->\n\n## Summary by CodeRabbit\n\n* **New Features**\n* Added an MCP client for connecting to servers and discovering,\nfiltering, and calling tools.\n* Added access to server prompts, resources, and resource templates,\nwith optional resource tools for agents.\n* Added an executable example demonstrating tool, prompt, and resource\ninteractions.\n* Retained the legacy MCP toolbox API as a deprecated compatibility\noption.\n* **Documentation**\n* Updated MCP guidance and examples to explain client usage, filtering,\nresource access, and migration from the legacy API.\n* **Tests**\n* Added coverage for MCP client transports, tools, prompts, resources,\nand compatibility behavior.\n<!-- end of auto-generated comment: release notes by coderabbit.ai -->",
+          "timestamp": "2026-12-30T19:47:30Z",
+          "tree_id": "423bd5a546b3d064a5c85bb3e89d7a28c5237ed8",
+          "url": "https://github.com/bosun-ai/swiftide/commit/ac0cbc22652e2e8c82bb40388cef0705592be497"
+        },
+        "date": 1798660700861,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "load_files_1",
+            "value": 43267,
+            "range": "± 391",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "load_files_10",
+            "value": 124913,
+            "range": "± 1533",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache_warm/redis",
+            "value": 1443673,
+            "range": "± 37680",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache_warm/redb",
+            "value": 382204,
+            "range": "± 10149",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/8",
+            "value": 1528,
+            "range": "± 1741",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/32",
+            "value": 5525,
+            "range": "± 5546",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/128",
+            "value": 21620,
+            "range": "± 23764",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/2",
+            "value": 4155538,
+            "range": "± 11490",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/2",
+            "value": 2078897,
+            "range": "± 12257",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/8",
+            "value": 16591594,
+            "range": "± 59325",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/8",
+            "value": 2089074,
+            "range": "± 2717",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/32",
+            "value": 66358254,
+            "range": "± 251266",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
+            "value": 2100796,
+            "range": "± 1251",
             "unit": "ns/iter"
           }
         ]
