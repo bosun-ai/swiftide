@@ -300,7 +300,9 @@ impl<T: Chunk> Pipeline<T> {
     ///
     /// # Arguments
     ///
-    /// * `concurrency` - The desired level of concurrency.
+    /// * `concurrency` - The desired level of concurrency. For stages returning streams, the same
+    ///   limit applies separately to active output streams. Each must be able to make progress
+    ///   without waiting for later inputs.
     ///
     /// # Returns
     ///
@@ -498,7 +500,7 @@ impl<T: Chunk> Pipeline<T> {
                 .map_err(anyhow::Error::from)
             })
             .try_buffer_unordered(concurrency) // First get the streams from each future
-            .try_flatten_unordered(None) // Then flatten the streams into a single stream
+            .try_flatten_unordered(Some(concurrency)) // Then flatten the streams into a single stream
             .boxed();
 
         pipeline_with_new_stream!(self, stream)
@@ -546,7 +548,7 @@ impl<T: Chunk> Pipeline<T> {
             })
             .err_into::<anyhow::Error>()
             .try_buffer_unordered(concurrency)
-            .try_flatten_unordered(None);
+            .try_flatten_unordered(Some(concurrency));
 
         pipeline_with_new_stream!(self, stream.boxed())
     }
@@ -597,7 +599,7 @@ impl<T: Chunk> Pipeline<T> {
             })
             .err_into::<anyhow::Error>()
             .try_buffer_unordered(concurrency)
-            .try_flatten_unordered(None);
+            .try_flatten_unordered(Some(concurrency));
 
         pipeline_with_new_stream!(self, stream.boxed())
     }
@@ -672,7 +674,7 @@ impl<T: Chunk> Pipeline<T> {
                     .map_err(anyhow::Error::from)
                 })
                 .try_buffer_unordered(self.concurrency)
-                .try_flatten_unordered(None)
+                .try_flatten_unordered(Some(self.concurrency))
                 .boxed()
         } else {
             self.stream
@@ -1113,6 +1115,39 @@ mod tests {
         fn assert_send<T: Send>(_: T) {}
 
         assert_send(Pipeline::<String>::default().run());
+    }
+
+    #[tokio::test]
+    async fn slow_consumers_limit_how_far_chunking_reads_ahead() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        for concurrency in [1, 4] {
+            let read = Arc::new(AtomicUsize::default());
+            let produced = read.clone();
+            let input = IndexingStream::iter((0..256).map(move |_| {
+                produced.fetch_add(1, Ordering::Relaxed);
+                Ok(TextNode::default())
+            }));
+            let mut chunks = Pipeline::from_stream(input)
+                .with_concurrency(concurrency)
+                .then_chunk(|node: TextNode| {
+                    IndexingStream::iter(node.into_chunks((0..16).map(|i| i.to_string())).map(Ok))
+                })
+                .stream;
+            let drain = async {
+                let mut consumed = 0;
+                while chunks.try_next().await.unwrap().is_some() {
+                    consumed += 1;
+                    // At most one group of active streams plus one group of tasks.
+                    assert!(read.load(Ordering::Relaxed) * 16 - consumed <= 2 * concurrency * 16);
+                    tokio::task::yield_now().await;
+                }
+                assert_eq!(consumed, 256 * 16);
+            };
+            tokio::time::timeout(Duration::from_secs(10), drain)
+                .await
+                .unwrap();
+        }
     }
 
     /// Tests a simple run of the indexing pipeline.
