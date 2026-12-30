@@ -49,7 +49,7 @@ impl ChatCompletion for Anthropic {
                 for content in response.content.into_iter().flatten() {
                     match content {
                         MessageContent::Text(text) if message.is_none() => {
-                            message = Some(text.text)
+                            message = Some(text.text);
                         }
                         MessageContent::ToolUse(tool) => tool_calls.push(
                             ToolCall::builder()
