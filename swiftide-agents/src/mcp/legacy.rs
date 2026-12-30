@@ -146,7 +146,7 @@ impl LegacyToolbox {
 
 #[async_trait]
 impl ToolBox for LegacyToolbox {
-    #[tracing::instrument(target="swiftide::gen_ai",name="tools/list",skip_all, fields(otel.kind="client",mcp.method.name="tools/list"))]
+    #[tracing::instrument(target="swiftide::gen_ai",name="tools/list",skip_all, fields(otel.kind="client",mcp.method.name="tools/list", error.type, otel.status_code))]
     async fn available_tools(&self) -> Result<Vec<Box<dyn Tool>>> {
         let Some(service) = &*self.service.read().await else {
             anyhow::bail!("No service available");
@@ -158,6 +158,7 @@ impl ToolBox for LegacyToolbox {
         let tools = service
             .list_all_tools()
             .await
+            .inspect_err(|_| super::record_failure())
             .context("Failed to list tools")?;
 
         let filter = self.filter.as_ref();
@@ -255,7 +256,7 @@ struct McpTool {
 
 #[async_trait]
 impl Tool for McpTool {
-    #[tracing::instrument(target="swiftide::gen_ai",name="tools/call",skip_all, fields(otel.kind="client",otel.name=%format_args!("tools/call {}",self.server_tool_name),mcp.method.name="tools/call", gen_ai.tool.name=%self.server_tool_name))]
+    #[tracing::instrument(target="swiftide::gen_ai",name="tools/call",skip_all, fields(otel.kind="client",otel.name=%format_args!("tools/call {}",self.server_tool_name),mcp.method.name="tools/call", gen_ai.operation.name="execute_tool", gen_ai.tool.name=%self.server_tool_name, error.type, otel.status_code))]
     async fn invoke(
         &self,
         _agent_context: &dyn swiftide_core::AgentContext,
@@ -283,6 +284,7 @@ impl Tool for McpTool {
         let response = service
             .call_tool(request)
             .await
+            .inspect_err(|_| super::record_failure())
             .context("Failed to call tool")?;
 
         let rmcp::model::CallToolResult {
@@ -310,6 +312,7 @@ impl Tool for McpTool {
         };
 
         if is_error.unwrap_or(false) {
+            super::record_failure();
             let content = content.unwrap_or_else(|| "Unknown error".to_string());
             return Err(ToolError::Unknown(anyhow::anyhow!(
                 "Failed to execute mcp tool: {content}"

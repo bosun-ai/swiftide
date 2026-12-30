@@ -5,16 +5,18 @@ use swiftide_core::chat_completion::{
 pub(crate) async fn chat(
     provider: &str,
     model: Option<&str>,
-    _request: &ChatCompletionRequest<'_>,
+    request: &ChatCompletionRequest<'_>,
     call: impl Future<Output = Result<ChatCompletionResponse, LanguageModelError>>,
 ) -> Result<ChatCompletionResponse, LanguageModelError> {
+    #[cfg(not(feature = "otel"))]
+    let _ = request;
     let span = swiftide_core::telemetry::model_span(provider, model, None, false);
     swiftide_core::telemetry::request(span, async {
         let response = call.await?;
         #[cfg(feature = "otel")]
         swiftide_otel::details(
             || {
-                _request
+                request
                     .messages()
                     .iter()
                     .rev()

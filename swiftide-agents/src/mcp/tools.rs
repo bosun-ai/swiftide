@@ -1,6 +1,7 @@
 use super::{Filter, McpClient, resources};
 use anyhow::{Context as _, Result, ensure};
 use async_trait::async_trait;
+use futures_util::TryFutureExt as _;
 use rmcp::{
     RoleClient, Service,
     model::{self, CallToolRequestParams, CallToolResult, ContentBlock, JsonObject},
@@ -43,8 +44,11 @@ impl<H: Service<RoleClient>> McpClient<H> {
         if !self.supports(|caps| caps.tools.is_some()) {
             return Ok(vec![]);
         }
-        self.request("tools/list", "tools/list", self.service.list_all_tools())
-            .await
+        self.request(
+            super::request_span("tools/list", None),
+            self.service.list_all_tools(),
+        )
+        .await
     }
 
     /// Call a tool by its original name with an optional JSON object of arguments.
@@ -79,9 +83,12 @@ impl<H: Service<RoleClient>> McpClient<H> {
         let mut params = CallToolRequestParams::new(name.into());
         params.arguments = arguments;
         self.request(
-            "tools/call",
-            format!("tools/call {}", params.name),
-            self.service.call_tool(params),
+            super::request_span("tools/call", Some(&params.name)),
+            self.service.call_tool(params).inspect_ok(|result| {
+                if result.is_error == Some(true) {
+                    super::record_failure();
+                }
+            }),
         )
         .await
     }

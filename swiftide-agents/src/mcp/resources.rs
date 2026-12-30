@@ -30,8 +30,7 @@ impl<H: Service<RoleClient>> McpClient<H> {
             return Ok(vec![]);
         }
         self.request(
-            "resources/list",
-            "resources/list",
+            super::request_span("resources/list", None),
             self.service.list_all_resources(),
         )
         .await
@@ -47,8 +46,7 @@ impl<H: Service<RoleClient>> McpClient<H> {
             return Ok(vec![]);
         }
         self.request(
-            "resources/templates/list",
-            "resources/templates/list",
+            super::request_span("resources/templates/list", None),
             self.service.list_all_resource_templates(),
         )
         .await
@@ -79,8 +77,7 @@ impl<H: Service<RoleClient>> McpClient<H> {
             "Server does not support resources"
         );
         self.request(
-            "resources/read",
-            "resources/read",
+            super::request_span("resources/read", None),
             self.service
                 .read_resource(ReadResourceRequestParams::new(uri)),
         )

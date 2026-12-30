@@ -224,18 +224,10 @@ impl<H: Service<RoleClient>> McpClient<H> {
 
     fn request<T>(
         &self,
-        method: &'static str,
-        operation: impl std::fmt::Display,
+        span: tracing::Span,
         future: impl Future<Output = Result<T, rmcp::ServiceError>>,
     ) -> impl Future<Output = Result<T>> {
-        use tracing::{Instrument as _, field::Empty};
-        let span = tracing::info_span!(target: "swiftide::gen_ai", "mcp",
-            otel.kind = "client",
-            otel.name = %operation,
-            mcp.method.name = method,
-            otel.status_code = Empty,
-            error.type = Empty
-        );
+        use tracing::Instrument as _;
         async move {
             let result = if self.service.is_closed() {
                 Err(anyhow::anyhow!("MCP connection closed"))
@@ -247,12 +239,28 @@ impl<H: Service<RoleClient>> McpClient<H> {
             } else {
                 future.await.map_err(Into::into)
             };
-            result.inspect_err(|_| {
-                tracing::Span::current()
-                    .record("otel.status_code", "ERROR")
-                    .record("error.type", "mcp_error");
-            })
+            result.inspect_err(|_| record_failure())
         }
         .instrument(span)
     }
+}
+
+fn request_span(method: &'static str, name: Option<&str>) -> tracing::Span {
+    use tracing::field::Empty;
+    let tool = method == "tools/call";
+    tracing::info_span!(target: "swiftide::gen_ai", "mcp",
+        otel.kind = "client",
+        otel.name = %format_args!("{method}{}{}", if name.is_some() { " " } else { "" }, name.unwrap_or_default()),
+        mcp.method.name = method,
+        gen_ai.operation.name = tool.then_some("execute_tool"),
+        gen_ai.tool.name = name.filter(|_| tool),
+        otel.status_code = Empty,
+        error.type = Empty
+    )
+}
+
+fn record_failure() {
+    tracing::Span::current()
+        .record("otel.status_code", "ERROR")
+        .record("error.type", "_OTHER");
 }
