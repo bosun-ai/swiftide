@@ -62,7 +62,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "$GITHUB_SHA" > target/revision.txt
           echo "[Benchmark history](https://bosun-ai.github.io/swiftide/dev/bench/) · [Download reports from this run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)" >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: indexing
           path: |
@@ -94,11 +94,12 @@ jobs:
             const report = process.env.REPORT
             const flagged = report.split('\n').filter(line => line.startsWith('| ') && line.includes('⚠'))
             const url = process.env.GITHUB_SERVER_URL + '/' + owner + '/' + repo + '/actions/runs/' + context.runId
+            const baseline = report.includes('(new)') ? 'Rows marked **new** need five compatible master runs for timing comparisons.' : ''
             const body = [
               marker, '## Indexing performance', '',
               '[Results and charts](' + url + ') for ' + pr.head.sha.slice(0, 8) + ' · Advisory only', '',
               flagged.length ? 'Above proposed limits: ' + flagged.map(row => row.split('|')[1].trim()).join(', ') : 'No measured regressions above the proposed limits.',
-              '', '<details><summary>Timings and heap usage</summary>', '',
+              baseline, '', '<details><summary>Timings and heap usage</summary>', '',
               report.replace('## Indexing performance', '').trim(), '', '</details>'
             ].join('\n')
             const comments = await github.paginate(github.rest.issues.listComments, {owner, repo, issue_number, per_page: 100})
@@ -119,7 +120,7 @@ jobs:
       deployments: write
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: indexing
           path: target
