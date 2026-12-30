@@ -21,6 +21,8 @@ impl<
 > EmbeddingModel for GenericOpenAI<C>
 {
     async fn embed(&self, input: Vec<String>) -> Result<Embeddings, LanguageModelError> {
+        let span = swiftide_core::telemetry::model_span(super::provider_name::<C>(), self.default_options.embed_model.as_deref(), Some(input.len()), false);
+        swiftide_core::telemetry::request(span, async {
         let model = self
             .default_options
             .embed_model
@@ -67,6 +69,7 @@ impl<
         data.sort_by_key(|d| d.index);
 
         Ok(data.into_iter().map(|d| d.embedding).collect())
+        }).await
     }
 }
 

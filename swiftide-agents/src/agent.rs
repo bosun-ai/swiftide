@@ -372,7 +372,6 @@ impl Agent {
     /// # Errors
     ///
     /// Errors if anything goes wrong, see `AgentError` for more details.
-    #[tracing::instrument(skip_all, name = "agent.query", err)]
     pub async fn query(&mut self, query: impl Into<Prompt>) -> Result<(), AgentError> {
         let query = query
             .into()
@@ -401,7 +400,6 @@ impl Agent {
     /// # Errors
     ///
     /// Errors if anything goes wrong, see `AgentError` for more details.
-    #[tracing::instrument(skip_all, name = "agent.query_once", err)]
     pub async fn query_once(&mut self, query: impl Into<Prompt>) -> Result<(), AgentError> {
         self.run_agent(Some(query), true).await
     }
@@ -414,7 +412,6 @@ impl Agent {
     /// # Errors
     ///
     /// Errors if anything goes wrong, see `AgentError` for more details.
-    #[tracing::instrument(skip_all, name = "agent.run", err)]
     pub async fn run(&mut self) -> Result<(), AgentError> {
         self.run_agent(None::<Prompt>, false).await
     }
@@ -425,7 +422,6 @@ impl Agent {
     /// # Errors
     ///
     /// Errors if anything goes wrong, see `AgentError` for more details.
-    #[tracing::instrument(skip_all, name = "agent.run_once", err)]
     pub async fn run_once(&mut self) -> Result<(), AgentError> {
         self.run_agent(None::<Prompt>, true).await
     }
@@ -443,6 +439,7 @@ impl Agent {
             .map_err(AgentError::MessageHistoryError)
     }
 
+    #[tracing::instrument(target="swiftide::gen_ai", skip_all, name="invoke_agent", fields(otel.name = %format_args!("invoke_agent {}", self.name()), gen_ai.operation.name="invoke_agent", gen_ai.agent.name=self.name(), otel.status_code, error.type, swiftide.stop_reason))]
     pub(crate) async fn run_agent(
         &mut self,
         maybe_query: Option<impl Into<Prompt>>,
@@ -502,6 +499,7 @@ impl Agent {
         });
         if let Err(err) = agent.run_loop(just_once).await {
             agent.stop_with_error(&err).await;
+            tracing::Span::current().record("error.type","agent_error").record("otel.status_code","ERROR");
             tracing::error!(error = ?err, "Agent stopped with error {err}");
             return Err(err);
         }
@@ -543,13 +541,13 @@ impl Agent {
         Ok(())
     }
 
-    #[tracing::instrument(skip(self, messages), err, fields(otel.name))]
+    #[tracing::instrument(target="swiftide::gen_ai", skip_all, fields(otel.name=%format_args!("step {step_count}")))]
     async fn step(
         &mut self,
         messages: &[ChatMessage],
         step_count: usize,
     ) -> Result<(), AgentError> {
-        tracing::Span::current().record("otel.name", format!("step-{step_count}"));
+
 
         debug!(
             tools = ?self
@@ -662,7 +660,7 @@ impl Agent {
     ///
     /// Errors if the message cannot be added to the context. With the default in memory context
     /// that is not supposed to happen.
-    #[tracing::instrument(skip_all, fields(message = message.to_string()))]
+    #[tracing::instrument(skip_all, level="trace")]
     pub async fn add_message(&self, mut message: ChatMessage) -> Result<(), AgentError> {
         invoke_hooks!(OnNewMessage, self, &mut message);
 
@@ -680,6 +678,15 @@ impl Agent {
         }
 
         let reason = reason.into();
+        tracing::Span::current().record("swiftide.stop_reason",match &reason {
+            StopReason::RequestedByTool(..) => "tool",
+            StopReason::AgentFailed(_) => "failed",
+            StopReason::ToolCallsOverLimit(_) => "tool_limit",
+            StopReason::FeedbackRequired{..} => "feedback_required",
+            StopReason::Error => "error",
+            StopReason::NoNewMessages => "no_messages",
+            StopReason::Other(_) => "other",
+        });
         invoke_hooks!(OnStop, self, reason.clone(), None);
 
         if cfg!(feature = "langfuse") {

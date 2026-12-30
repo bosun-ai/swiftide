@@ -997,7 +997,7 @@ impl<T: Chunk> Pipeline<T> {
     /// The error a step failed with is kept as is, so typed errors such as a
     /// `LanguageModelError` from an LLM-backed transformer can be recovered with
     /// [`anyhow::Error::downcast_ref`] or found in [`anyhow::Error::chain`].
-    #[tracing::instrument(skip_all, fields(total_nodes), name = "indexing_pipeline.run")]
+    #[tracing::instrument(target="swiftide::gen_ai", skip_all, fields(total_nodes), name = "indexing_pipeline.run")]
     pub async fn run(mut self) -> Result<PipelineStats> {
         self.stats.start();
 

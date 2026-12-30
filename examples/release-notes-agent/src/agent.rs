@@ -110,6 +110,7 @@ pub fn build(
 ) -> Result<Agent> {
     let mut builder = Agent::builder();
     builder
+        .name("ReleaseNotesAgent")
         .llm(llm)
         .context(DefaultContext::from_executor(executor))
         .system_prompt(task.system_prompt(github_tools.is_some()))

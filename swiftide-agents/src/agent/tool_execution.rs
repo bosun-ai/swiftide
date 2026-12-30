@@ -217,6 +217,10 @@ impl ToolResult {
                 (message, failure)
             }
         };
+        if failure.is_some() || matches!(message, ToolOutput::Fail(_) | ToolOutput::AgentFailed(_)) {
+            self.span.record("error.type","tool_error").record("otel.status_code","ERROR");
+        }
+        if message.is_feedback_required() { self.span.record("swiftide.approval_required",true); }
         self.span.in_scope(|| trace_tool_output(call, &message));
         (message, failure)
     }
@@ -325,7 +329,7 @@ impl ToolExecution {
         }
 
         let tool_span =
-            tracing::info_span!("tool", "otel.name" = format!("tool.{}", tool_call.name()),)
+            tracing::info_span!(target:"swiftide::gen_ai", "tool", otel.name = %format_args!("execute_tool {}",tool_call.name()),gen_ai.operation.name="execute_tool", gen_ai.tool.name=tool_call.name(), gen_ai.tool.call.id=tool_call.id(), otel.status_code=tracing::field::Empty, error.type=tracing::field::Empty, swiftide.approval_required=tracing::field::Empty)
                 .or_current();
 
         let span = tool_span.clone();

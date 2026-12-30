@@ -28,6 +28,7 @@ impl ChatCompletion for Anthropic {
         &self,
         request: &ChatCompletionRequest<'_>,
     ) -> Result<ChatCompletionResponse, LanguageModelError> {
+        crate::telemetry::chat("anthropic", Some(self.default_options.prompt_model.as_str()), request, async {
         let model = &self.default_options.prompt_model;
         let request = self.build_request(request)?;
 
@@ -78,6 +79,7 @@ impl ChatCompletion for Anthropic {
         });
 
         if let Some(usage) = &usage {
+            swiftide_core::telemetry::usage(&tracing::Span::current(), usage);
             #[cfg(feature = "metrics")]
             emit_usage(
                 model,
@@ -98,10 +100,13 @@ impl ChatCompletion for Anthropic {
             usage,
             ..Default::default()
         })
+        }).await
     }
 
     #[tracing::instrument(skip_all)]
     async fn complete_stream(&self, request: &ChatCompletionRequest<'_>) -> ChatCompletionStream {
+        let span = swiftide_core::telemetry::model_span("anthropic", Some(self.default_options.prompt_model.as_str()), None, true);
+        swiftide_core::telemetry::stream(span, async {
         let model = &self.default_options.prompt_model;
         let request = match self.build_request(request) {
             Ok(request) => request,
@@ -165,6 +170,7 @@ impl ChatCompletion for Anthropic {
         )
         .fuse()
         .boxed()
+        }).await
     }
 }
 

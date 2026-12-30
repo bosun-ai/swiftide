@@ -52,6 +52,8 @@ impl<
         tracing::instrument(skip_all, err(level = "warn"), fields(langfuse.type = "GENERATION"))
     )]
     async fn prompt(&self, prompt: Prompt) -> Result<String, LanguageModelError> {
+        let span = swiftide_core::telemetry::model_span(super::provider_name::<C>(), self.default_options.prompt_model.as_deref(), None, false);
+        swiftide_core::telemetry::request(span, async {
         if self.is_responses_api_enabled() {
             return self.prompt_via_responses_api(prompt).await;
         }
@@ -119,6 +121,7 @@ impl<
         self.track_completion(model, usage.as_ref(), Some(&request), Some(&response));
 
         Ok(message)
+        }).await
     }
 }
 

@@ -1038,3 +1038,16 @@ mod test {
         assert_eq!(built.dimensions, Some(128));
     }
 }
+
+fn provider_name<C: 'static>() -> &'static str {
+    let config = std::any::type_name::<C>();
+    match config.rsplit("::").next() {
+        Some("GeminiConfig") => "gcp.gemini",
+        Some("OllamaConfig") => "ollama",
+        Some("OpenRouterConfig") => "openrouter",
+        Some("GroqConfig") => "groq",
+        Some("DashscopeConfig") => "dashscope",
+        Some("AzureConfig") => "azure.ai.openai",
+        _ => "openai",
+    }
+}

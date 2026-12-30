@@ -21,6 +21,8 @@ impl SimplePrompt for Anthropic {
         &self,
         prompt: swiftide_core::prompt::Prompt,
     ) -> Result<String, LanguageModelError> {
+        let span = swiftide_core::telemetry::model_span("anthropic", Some(self.default_options.prompt_model.as_str()), None, false);
+        swiftide_core::telemetry::request(span, async {
         let model = &self.default_options.prompt_model;
 
         let request = CreateMessagesRequestBuilder::default()
@@ -62,6 +64,7 @@ impl SimplePrompt for Anthropic {
                 details: None,
             };
 
+            swiftide_core::telemetry::usage(&tracing::Span::current(), &usage);
             if let Some(callback) = &self.on_usage {
                 callback(&usage).await?;
             }
@@ -93,6 +96,7 @@ impl SimplePrompt for Anthropic {
             })
             .context("No text in response")
             .map_err(LanguageModelError::permanent)
+        }).await
     }
 }
 

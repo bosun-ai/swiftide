@@ -60,6 +60,7 @@ impl ChatCompletion for AwsBedrock {
         &self,
         request: &ChatCompletionRequest<'_>,
     ) -> Result<ChatCompletionResponse, LanguageModelError> {
+        crate::telemetry::chat("aws.bedrock", self.prompt_model().ok(), request, async {
         let model = self.prompt_model()?;
         #[cfg(feature = "langfuse")]
         let fallback_tracking_request = Some(json!({
@@ -198,6 +199,7 @@ impl ChatCompletion for AwsBedrock {
         .await?;
 
         Ok(completion)
+        }).await
     }
 
     #[cfg_attr(not(feature = "langfuse"), tracing::instrument(skip_all))]
@@ -206,6 +208,8 @@ impl ChatCompletion for AwsBedrock {
         tracing::instrument(skip_all, fields(langfuse.type = "GENERATION"))
     )]
     async fn complete_stream(&self, request: &ChatCompletionRequest<'_>) -> ChatCompletionStream {
+        let span = swiftide_core::telemetry::model_span("aws.bedrock", self.prompt_model().ok(), None, true);
+        swiftide_core::telemetry::stream(span, async {
         let model = match self.prompt_model() {
             Ok(model) => model.to_string(),
             Err(error) => return error.into(),
@@ -439,6 +443,7 @@ impl ChatCompletion for AwsBedrock {
         };
 
         Box::pin(Instrument::instrument(stream, span))
+        }).await
     }
 }
 

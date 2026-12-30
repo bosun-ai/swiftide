@@ -56,6 +56,7 @@ impl<
         &self,
         request: &ChatCompletionRequest<'_>,
     ) -> Result<ChatCompletionResponse, LanguageModelError> {
+        crate::telemetry::chat(super::provider_name::<C>(), self.default_options.prompt_model.as_deref(), request, async {
         if self.is_responses_api_enabled() {
             return self.complete_via_responses_api(request).await;
         }
@@ -110,7 +111,7 @@ impl<
             .await
             .map_err(openai_error_to_language_model_error)?;
 
-        tracing::trace!(?response, "[ChatCompletion] Full response from OpenAI");
+        tracing::Span::current().record("gen_ai.response.id", &response.id).record("gen_ai.response.model",&response.model);
         // Make sure the debug log is a concise one line
 
         let mut builder = ChatCompletionResponse::builder()
@@ -162,10 +163,13 @@ impl<
         );
 
         Ok(our_response)
+        }).await
     }
 
     #[tracing::instrument(skip_all)]
     async fn complete_stream(&self, request: &ChatCompletionRequest<'_>) -> ChatCompletionStream {
+        let span = swiftide_core::telemetry::model_span(super::provider_name::<C>(), self.default_options.prompt_model.as_deref(), None, true);
+        swiftide_core::telemetry::stream(span, async {
         if self.is_responses_api_enabled() {
             return self.complete_stream_via_responses_api(request).await;
         }
@@ -174,6 +178,7 @@ impl<
             Ok(stream) => stream,
             Err(err) => err.into(),
         }
+        }).await
     }
 }
 
@@ -449,6 +454,7 @@ impl<
         R: Serialize + ?Sized,
         S: Serialize + ?Sized,
     {
+        if let Some(tokens) = usage { swiftide_core::telemetry::usage(&tracing::Span::current(), tokens); }
         if let Some(usage) = usage {
             let cb_usage = usage.clone();
             if let Some(callback) = &self.on_usage {
