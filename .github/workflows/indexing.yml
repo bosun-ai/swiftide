@@ -34,6 +34,8 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
+          # A stacked PR can reuse this measurement only for this exact commit.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
@@ -65,7 +67,9 @@ jobs:
           if [[ -n "$BASE_SHA" ]]; then
             runs="repos/$GITHUB_REPOSITORY/actions/workflows/indexing.yml/runs"
             run=$(gh api "$runs?head_sha=$BASE_SHA&status=success" --jq '.workflow_runs[0].id // empty') || run=
-            if [[ -n "$run" ]] && gh run download "$run" -n indexing -D target/base; then
+            if [[ -n "$run" ]] && gh run download "$run" -n indexing -D target/base &&
+               [[ -f target/base/indexing.json && -f target/base/revision.txt ]] &&
+               [[ "$(cat target/base/revision.txt)" == "$BASE_SHA" ]]; then
               base=(--base target/base/indexing.json)
             fi
           fi
@@ -75,7 +79,7 @@ jobs:
             cat target/report.md
             echo "END_REPORT"
           } >> "$GITHUB_OUTPUT"
-          echo "$GITHUB_SHA" > target/revision.txt
+          git rev-parse HEAD > target/revision.txt
           echo "[Benchmark history](https://bosun-ai.github.io/swiftide/dev/bench/) · [Download reports from this run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         with:
