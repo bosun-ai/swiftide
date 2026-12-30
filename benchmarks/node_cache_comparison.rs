@@ -13,15 +13,17 @@ use testcontainers::{
     runners::SyncRunner,
 };
 
-/// Chunks this repository's Rust files into memory once, skipping files `node_cache` has seen.
-async fn run_pipeline(node_cache: Box<dyn NodeCache<Input = String>>) -> Result<()> {
-    Pipeline::from_loader(FileLoader::new(".").with_extensions(&["rs"]))
-        .filter_cached(node_cache)
-        .then_chunk(ChunkCode::try_for_language_and_chunk_size("rust", 10..256)?)
-        .then_store_with(MemoryStorage::default())
-        .run()
-        .await?;
-    Ok(())
+/// Chunks the benchmark package’s Rust files into memory once, skipping files `node_cache` has
+/// seen.
+async fn run_pipeline(node_cache: Box<dyn NodeCache<Input = String>>) -> Result<u64> {
+    let stats =
+        Pipeline::from_loader(FileLoader::new(env!("CARGO_MANIFEST_DIR")).with_extensions(&["rs"]))
+            .filter_cached(node_cache)
+            .then_chunk(ChunkCode::try_for_language_and_chunk_size("rust", 10..256)?)
+            .then_store_with(MemoryStorage::default())
+            .run()
+            .await?;
+    Ok(stats.nodes_stored)
 }
 
 fn criterion_benchmark(c: &mut Criterion) {
@@ -52,13 +54,16 @@ fn criterion_benchmark(c: &mut Criterion) {
 
     for node_cache in [(redis, "redis"), (redb, "redb")] {
         c.bench_with_input(
-            BenchmarkId::new("node_cache", node_cache.1),
+            BenchmarkId::new("node_cache_warm", node_cache.1),
             &node_cache,
             |b, s| {
-                let cache_clone = s.0.clone();
-                runtime.spawn_blocking(move || async move { cache_clone.clear().await.unwrap() });
-
-                b.to_async(&runtime).iter(|| run_pipeline(s.0.clone()))
+                runtime.block_on(async {
+                    s.0.clear().await.unwrap();
+                    assert!(run_pipeline(s.0.clone()).await.unwrap() > 0);
+                });
+                b.to_async(&runtime).iter(|| async {
+                    assert_eq!(run_pipeline(s.0.clone()).await.unwrap(), 0);
+                })
             },
         );
     }

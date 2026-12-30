@@ -1,0 +1,73 @@
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from compare import GROUP, LIMITS, compare, history
+
+
+class PerformanceReport(unittest.TestCase):
+    def test_only_the_last_five_compatible_master_runs_count(self):
+        def run(value, environment="linux"):
+            return {"benches": [dict(name="index_serial/time", value=value, extra=environment)]}
+
+        runs = [run(t) for t in (900, 1, 2, 3, 4, 800)] + [run(999, "mac")]
+        entries = {GROUP: runs, "Rust Benchmark": [run(0)] * 5}
+        data = "window.BENCHMARK_DATA = " + json.dumps({"entries": entries}) + ";"
+        self.assertEqual(history(data, "linux"), {"index_serial/time": 3})
+        self.assertEqual(history(data, "mac"), {})
+        self.assertEqual(compare(123, None, 15), ("new", False))
+
+    def test_rejects_unexpected_pages_content(self):
+        with self.assertRaises(ValueError):
+            history("alert(1)", "linux")
+
+    def test_flags_only_regressions_above_the_limit(self):
+        for metric, limit in LIMITS.items():
+            with self.subTest(metric=metric):
+                self.assertFalse(compare(75, 100, limit)[1])
+                self.assertFalse(compare(100 + limit, 100, limit)[1])
+                self.assertTrue(compare(101 + limit, 100, limit)[1])
+
+    def test_invalid_results_are_errors_even_without_history(self):
+        for value in (0, -1, None, float("nan"), float("inf")):
+            with self.assertRaises(ValueError):
+                compare(value, None, 15)
+
+
+class ReportIntegration(unittest.TestCase):
+    def test_timing_and_heap_regressions_are_advisory_until_enforced(self):
+        folder = Path(__file__).parent
+        budgets = json.loads((folder / "baselines.json").read_text())
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for name in set(budgets) | {"index_parallel"}:
+                result = root / name / "run" / "new"
+                result.mkdir(parents=True)
+                meta = {"group_id": name, "throughput": {"Bytes": 1024}}
+                (result / "benchmark.json").write_text(json.dumps(meta))
+                (result / "estimates.json").write_text('{"median":{"point_estimate":100}}')
+            budgets["load_many"]["allocations"] *= 2
+            heap = root / "heap.json"
+            heap.write_text(json.dumps(budgets))
+            output = root / "indexing.json"
+            command = [sys.executable, folder / "compare.py", "--heap", heap,
+                       "--criterion", root, "--output", output]
+            subprocess.run(command, check=True, capture_output=True)
+            rows = json.loads(output.read_text())
+            self.assertEqual(len(rows), len(budgets) * 4 + 1)
+            for row in rows:
+                if row["name"] == "text_large/time":
+                    row["value"] = 50
+            data = {"entries": {GROUP: [{"benches": rows}] * 5}}
+            pages = root / "data.js"
+            pages.write_text("window.BENCHMARK_DATA = " + json.dumps(data))
+            command.extend(["--history", pages])
+            advisory = subprocess.run(command, check=True, text=True, capture_output=True)
+            self.assertEqual(advisory.stdout.count("+100.0% ⚠"), 2)
+            enforced = subprocess.run(command + ["--enforce"], text=True, capture_output=True)
+            self.assertEqual(enforced.returncode, 1)
+            self.assertIn("load_many/allocations", enforced.stderr)
+            self.assertIn("text_large/time", enforced.stderr)

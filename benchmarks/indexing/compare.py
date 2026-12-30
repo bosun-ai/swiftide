@@ -1,0 +1,108 @@
+"""Combine Criterion and dhat results for GitHub Pages and the job summary."""
+import argparse
+import json
+import math
+import platform
+import subprocess
+from pathlib import Path
+from statistics import median
+
+GROUP = "Indexing v1"
+LIMITS = {"time": 15, "allocations": 2, "bytes": 3, "peak": 5}
+UNITS = {"time": "ns", "allocations": "allocations", "bytes": "B", "peak": "B"}
+BUDGETS = Path(__file__).with_name("baselines.json")
+
+
+def history(source, environment):
+    """Read the action's data file as JSON without evaluating JavaScript."""
+    prefix = "window.BENCHMARK_DATA = "
+    if not source.startswith(prefix):
+        raise ValueError("Unexpected Pages data format")
+    data = json.loads(source[len(prefix):].strip().removesuffix(";"))
+    samples = {}
+    for run in data["entries"].get(GROUP, []):
+        for row in run["benches"]:
+            if row["name"].endswith("/time") and row.get("extra") == environment:
+                samples.setdefault(row["name"], []).append(row["value"])
+    return {key: median(values[-5:]) for key, values in samples.items() if len(values) >= 5}
+
+
+def compare(value, reference, limit):
+    if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
+        raise ValueError(f"Invalid measurement {value}")
+    if reference is None:
+        return "new", False
+    if not math.isfinite(reference) or reference <= 0:
+        raise ValueError(f"Invalid baseline {reference}")
+    exceeded = value * 100 > reference * (100 + limit)
+    delta = (value - reference) * 100 / reference
+    return f"{delta:+.1f}%" + (" ⚠" if exceeded else ""), exceeded
+
+
+def report(root, heap, budgets, timings, environment):
+    if not budgets or heap.keys() != budgets.keys():
+        raise ValueError("Heap scenarios differ from the reviewed set")
+    rows = []
+    regressions = []
+    print("## Indexing performance\n")
+    print("Timing vs five compatible master runs. Heap vs Git budgets. ⚠ exceeds a proposed limit.\n")
+    print("| Workload | Median µs | Throughput | Allocations | Total B | Peak B | B/input unit |")
+    print("|---|---:|---:|---:|---:|---:|---:|")
+    for name in sorted(set(heap) | {"index_parallel"}):
+        folder = root / name / "run" / "new"
+        ns = json.loads((folder / "estimates.json").read_text())["median"]["point_estimate"]
+        meta = json.loads((folder / "benchmark.json").read_text())
+        if meta["group_id"] != name:
+            raise ValueError(f"Wrong Criterion group for {name}")
+        cells = [name]
+        for metric, limit in LIMITS.items():
+            key = f"{name}/{metric}"
+            if metric == "time":
+                value, reference = ns, timings.get(key)
+            elif name in heap:
+                value, reference = heap[name][metric], budgets[name][metric]
+            else:
+                cells.append("—")
+                continue
+            delta, exceeded = compare(value, reference, limit)
+            if exceeded:
+                regressions.append(key)
+            rows.append(dict(name=key, unit=UNITS[metric], value=value, extra=environment))
+            if metric == "time":
+                cells.append(f"{ns / 1000:,.2f} ({delta})")
+                throughput = meta["throughput"]
+                if "Bytes" in throughput:
+                    size = throughput["Bytes"]
+                    cells.append(f"{size * 1e9 / ns / 2**20:.1f} MiB/s")
+                else:
+                    size = throughput["Elements"]
+                    cells.append(f"{size * 1e9 / ns:,.0f} nodes/s")
+            else:
+                cells.append(f"{value:,} ({delta})")
+        cells.append(f"{heap[name]['bytes'] / size:.2f}" if name in heap else "—")
+        print("| " + " | ".join(cells) + " |")
+    return rows, regressions
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--history", type=Path)
+    parser.add_argument("--heap", type=Path, default=Path("target/heap.json"))
+    parser.add_argument("--criterion", type=Path, default=Path("target/criterion"))
+    parser.add_argument("--output", type=Path, default=Path("target/indexing.json"))
+    parser.add_argument("--enforce", action="store_true")
+    args = parser.parse_args()
+    environment = " ".join([platform.system(), platform.machine(),
+                            subprocess.check_output(["rustc", "-V"], text=True).strip(),
+                            "release, 20 samples, warmup 1s, measurement 2s"])
+    timings = history(args.history.read_text(), environment) if args.history else {}
+    rows, regressions = report(args.criterion, json.loads(args.heap.read_text()),
+                               json.loads(BUDGETS.read_text()), timings, environment)
+    args.output.write_text(json.dumps(rows, indent=2))
+    print(f"\n{environment}. New timing rows need five matching runs.")
+    if args.enforce and regressions:
+        raise SystemExit("Over limit: " + ", ".join(regressions))
+
+
+if __name__ == "__main__":
+    main()

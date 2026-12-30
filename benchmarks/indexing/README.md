@@ -1,0 +1,80 @@
+# Indexing performance
+
+Run from the workspace root with stable Rust and Python 3.10 or later. Once
+dependencies are cached, the suite runs offline without Docker, API keys or a model.
+The separate FastEmbed example is available via
+`cargo bench -p benchmarks --bench index-readme-local` and may download a model.
+
+## Reproduce the CI report
+
+```sh
+cargo test --locked --release -p indexing-benchmarks
+python3 -B -m unittest discover benchmarks/indexing
+cargo bench --locked -p indexing-benchmarks --bench indexing -- \
+  --warm-up-time 1 --measurement-time 2 --sample-size 20
+cargo run --locked --release -p indexing-benchmarks --bin indexing-heap > target/heap.json
+git show origin/gh-pages:dev/bench/data.js > target/history.js
+python3 benchmarks/indexing/compare.py --history target/history.js
+```
+
+Omit the last Git command and the history flag for a heap-only comparison
+with current timings. Use a full timing run before generating the report.
+Criterion stores plots under `target/criterion/report/index.html`.
+The GitHub Actions summary and downloadable indexing artifact include timings,
+heap counters, the measured revision and environment. Only master pushes publish
+the new Indexing v1 series on the existing benchmark dashboard.
+
+Each timing compares the median per iteration to the median of the last five
+master medians for that workload, OS, architecture, toolchain and CI settings.
+New workloads show **new** until five compatible samples exist. Keep the group
+version in the workflow and comparison script in sync when changing fixture
+semantics. The old loader and README measurements skipped the async work and
+are excluded from the new series.
+
+## What gets measured
+
+Fixtures contain repeated 1 KiB Markdown sections with UTF-8 text. Loading reads
+one 1 MiB file or 100 small files with a warm filesystem cache. Both chunkers
+process 64 KiB and 1 MiB. Preparation compares plain nodes with eight metadata
+fields in combined and per-field mode. Embedding and storage use 257 nodes so
+batches of 32 and 256 end with one item. The fake model emits 384 floats per
+input, measuring Swiftide and vector allocation costs without inference.
+
+The pass-through pipeline processes 1,000 nodes with a consuming sink. The full
+pipeline reads eight 32 KiB files, chunks, embeds in batches of 32 and stores 256
+nodes in fresh memory storage. Timing covers one and four workers. Heap runs
+use a current-thread runtime in a fresh process for each serial workload.
+Runtime initialization, file creation and input cloning happen before measurement.
+Peak tracks live allocations made during the operation, excluding the existing
+input and runtime. It does not measure process RSS. The final column divides
+total allocated bytes by input bytes for MiB/s rows and by nodes for nodes/s rows.
+
+## Investigate a change
+
+```sh
+cargo bench -p indexing-benchmarks --bench indexing -- text_large --save-baseline before
+# Repeat after changing the implementation
+cargo bench -p indexing-benchmarks --bench indexing -- text_large --baseline before
+cargo run --release -p indexing-benchmarks --bin indexing-heap -- --scenario text_large
+(cd target && release/indexing-heap --scenario text_large --profile)
+```
+
+Open `target/dhat-text_large.json` in Valgrind's DHAT viewer. For more detailed
+stacks, rebuild with `CARGO_PROFILE_RELEASE_DEBUG=1`. For CPU samples on Linux
+with cargo-flamegraph and perf installed, run
+`cargo flamegraph -p indexing-benchmarks --bench indexing -- --bench text_large --profile-time 10`.
+Keep instrumented runs separate from timing comparisons.
+
+## Review budgets
+
+The initial Git values came from five release runs on x86_64 Linux with Rust
+1.97.1. To propose an update, repeat the heap command on a clean revision,
+check variance and explain why each changed value is justified. Copy the
+reviewed values into `baselines.json` and include the diff for review. CI never
+updates budgets.
+
+The report flags increases above 2% in allocation count, 3% in allocated bytes,
+5% in peak and 15% in time. Use `--enforce` locally to test the limits.
+CI fails on broken measurements only. After ten master runs and repeated
+unchanged runs, calibrate each metric before enabling gates in a separate PR.
+Confirm timing regressions with a second run and keep noisy cases advisory.
