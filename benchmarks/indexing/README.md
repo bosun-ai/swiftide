@@ -26,7 +26,16 @@ the new Indexing v1 series on the existing benchmark dashboard.
 
 Each timing compares the median per iteration to the median of the last five
 master medians for that workload, OS, architecture, toolchain and CI settings.
-New workloads show **new** until five compatible samples exist. Keep the group
+While that history builds, PRs can reuse an existing indexing artifact from
+the exact base SHA with matching settings. Pass its `indexing.json` to `--base`
+to reproduce this comparison. With neither reference, timing shows **new**.
+The comment highlights decreases and increases beyond each metric’s threshold.
+It lists warnings first, then savings with priority given to full pipelines.
+Expand the table for all measurements, including smaller changes.
+
+![Example report from a prompt optimization](report.png)
+
+Keep the group
 version in the workflow and comparison script in sync when changing fixture
 semantics. The old loader and README measurements skipped the async work and
 are excluded from the new series.
