@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798658626303,
+  "lastUpdate": 1798658693091,
   "repoUrl": "https://github.com/bosun-ai/swiftide",
   "entries": {
     "Rust Benchmark": [
@@ -41867,6 +41867,108 @@ window.BENCHMARK_DATA = {
             "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
             "value": 2130366,
             "range": "± 17516",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "timonv@gmail.com",
+            "name": "Timon Vonk",
+            "username": "timonv"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "53d83f85e7ad22a32dbc4ff452cf8987265e540e",
+          "message": "perf(indexing)!: reuse indexed split points with text-splitter 0.33 (#1304)\n\nUse text-splitter 0.33.6 to avoid sorting the remaining split points for\neach chunk. This keeps the optimization upstream and covers text and\nMarkdown.\n\n**Migration** Users passing a custom splitter to either builder’s\n`.chunker(...)` must update their direct text-splitter dependency from\n0.32 to 0.33.6. Standard Swiftide constructors are unchanged.\n\n## Interpreting the [CI\nreport](https://github.com/bosun-ai/swiftide/pull/1304#issuecomment-8227964510)\n\n**Recommend merging in a release that allows the custom builder\ndependency upgrade.** Large text and Markdown were faster in all eight\nlocal pairs (−62% and −78%). CI reported −51% and −83%, with 93% and 59%\nfewer allocated bytes. The serial pipeline saved 1,032 allocations\nversus master, with 7.9% lower CPU in a separate eight-pair process\ncheck. Documentation pipeline CPU was nearly flat (−0.2%).\n\nAll six timing warnings concern paths outside text-splitter. I checked\nthem independently.\n\n- File loading added 237 µs for 1 MiB and 898 µs for 100 files in CI.\nLocal CPU rose 12.5% and 8.8%. Matching the UTF-8 decoder placement\nlargely removed the large-file gap. The 100-file case is noisy even for\n[identical\ncode](https://github.com/bosun-ai/swiftide/actions/runs/52798519882)\n(1.48 vs 0.72 ms on master), but a smaller cost remains possible.\n- Single-item embedding rose 17.5% in CI and 6.5% locally, about 6 µs\nper 257 inputs locally. That smaller difference repeated in every pair.\nSparse embedding, Rust chunking and Oracle Forms parsing changed +1.8%,\n−0.1% and −0.4% in the process CPU check. The overall gain depends on\nhow much text and Markdown the application splits.\n\n<details><summary>Why the 1 MiB loader timing depends on the\nbuild</summary>\n\nI relinked the release fixture with LLD and varied the position of\nRust’s `Utf8Chunks::next`, which the loader uses for lossy decoding.\nPadding on both sides kept the total section size fixed. I tested four\noffsets within a 64-byte line in random order. The table shows two of\nthem. The 112 instructions matched across all 12 builds after accounting\nfor relocated addresses.\n\n| Revision | Offset 16 | Offset 0 |\n|---|---:|---:|\n| master | 499 µs | 724 µs |\n| #1300 | 492 µs | 716 µs |\n| #1304 | 511 µs | 733 µs |\n\nMedian process CPU per load, five processes per build, 74 loads each.\nFor this diagnostic I set glibc’s mmap and trim thresholds to 4 and 8\nMiB to reduce page-fault noise. With default allocation on unmodified\nmaster the same placement change also increased CPU from 1,352 to 1,604\nµs. This reproduces a build effect locally. The GitHub runner’s layout\nis unknown.\n\n</details>\n\nI compared edd47751 with master at aa57bb3 in eight pairs of release\nruns on one CPU, alternating which revision ran first. Local times are\nmedians of warmed run medians using the same offline fixtures. CI\ntimings use a single base run while history builds. Heap percentages in\nthe bot comment use Git budgets, so the comparisons here use the\n[measured master\nresults](https://github.com/bosun-ai/swiftide/actions/runs/52800339182).\n\n## Original measurements\n\n| Workload | Allocations before → after | Total bytes before → after |\nCPU per run before → after |\n|---|---:|---:|---:|\n| text_large | 11,039 → 1,054 | 32,451,036 → 2,243,868 | 3.89 → 2.33 ms\n|\n| markdown_large | 10,274 → 1,057 | 9,509,148 → 3,925,036 | 13.62 → 2.65\nms |\n| text_small | 407 → 86 | 226,652 → 141,468 | 130 → 112 µs |\n| index_serial | 8,622 → 7,590 | 5,596,525 → 5,555,693 | — |\n| index_docs | 4,065 → 3,669 | 1,467,631 → 1,459,151 | — |\n\nPeak heap was unchanged. Criterion wall time varied (large text\n4.27/12.97 → 7.70/6.70 ms, Markdown 17.83/63.50 → 10.68/10.64 ms). To\nseparate CPU cost from host load I also timed four processes per\nrevision with wait4 user + system CPU. Each process created a\nsingle-thread runtime and one benchmark Fixture and ran\nfixture.run(fixture.inputs()) 40, 15 or 1,500 times respectively. The\ntable shows median CPU time per iteration.\n\nCompared release binaries from this branch and #1299 (53fb6448) on the\nsame shared Linux host. Criterion ran base, branch, branch, base with 15\nsamples per case. The host was busy, so the two median timings show\nrun-to-run variance. Heap numbers are separate fresh-process dhat\nmeasurements.\n\n## Verification\n\n110 core and 62 indexing release tests plus focused Clippy including\ntests passed. Added regression tests for repeated Unicode, CRLF, lists\nand code fences. A separate side-by-side comparison against 0.32.0\nmatched all chunk strings and byte offsets for 150 combinations of two\nsplitters, five documents, three repetition counts and five capacities.\n\n```sh\ncargo bench --locked -p indexing-benchmarks --bench indexing --  'text_large|markdown_large|text_small|index_serial|index_docs' --warm-up-time 0.4 --measurement-time 1 --sample-size 15 --noplot\n```\n\nThe benchmark suite from #1299 is available on master. This PR is\nindependent of the other optimizations.",
+          "timestamp": "2026-12-30T20:14:12+01:00",
+          "tree_id": "6d9d10173f4ef7c262eb698ced854ccdac5cf474",
+          "url": "https://github.com/bosun-ai/swiftide/commit/53d83f85e7ad22a32dbc4ff452cf8987265e540e"
+        },
+        "date": 1798658690080,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "load_files_1",
+            "value": 17607,
+            "range": "± 450",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "load_files_10",
+            "value": 50658,
+            "range": "± 2187",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache_warm/redis",
+            "value": 1434195,
+            "range": "± 157866",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache_warm/redb",
+            "value": 248972,
+            "range": "± 9466",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/8",
+            "value": 1719,
+            "range": "± 1345",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/32",
+            "value": 6309,
+            "range": "± 4698",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/128",
+            "value": 24465,
+            "range": "± 17235",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/2",
+            "value": 4184546,
+            "range": "± 18185",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/2",
+            "value": 2097541,
+            "range": "± 10292",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/8",
+            "value": 16741393,
+            "range": "± 77660",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/8",
+            "value": 2111189,
+            "range": "± 9586",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/32",
+            "value": 66856546,
+            "range": "± 332010",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
+            "value": 2121004,
+            "range": "± 15371",
             "unit": "ns/iter"
           }
         ]
