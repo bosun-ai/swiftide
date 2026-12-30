@@ -23,15 +23,24 @@ use tracing::{Instrument, debug};
 #[derive(Default)]
 pub(super) struct ToolExecution {
     retries: HashMap<u64, usize>,
-    tools: HashMap<Arc<ToolCall>, DispatchedTool>,
-    control: Resume,
+    tools: HashMap<ExecutionKey, DispatchedTool>,
+    stopped: bool,
     terminal_error: Option<Box<(ToolCall, ToolError)>>,
 }
 
+// ToolCall hashes name and arguments for retries. Executions with identical
+// arguments also need their ID in the hash to avoid a single crowded bucket.
+#[derive(Clone, PartialEq, Eq)]
+struct ExecutionKey(Arc<ToolCall>);
+
+impl std::hash::Hash for ExecutionKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        (self.0.id(), self.0.as_ref()).hash(state);
+    }
+}
+
 /// The loop decides whether a queued user message can start a new turn.
-#[derive(Default)]
 pub(super) enum Resume {
-    #[default]
     Ready,
     Stopped,
     AwaitingFeedback,
@@ -44,17 +53,15 @@ impl Agent {
         let pending = pending_tool_calls(&history);
         self.execution.reconcile(&history, &pending);
         drop(history);
-        if pending.is_empty()
-            && self.execution.terminal_error.is_none()
-            && matches!(self.execution.control, Resume::Ready)
+        if pending.is_empty() && self.execution.terminal_error.is_none() && !self.execution.stopped
         {
             return Ok(Resume::Ready);
         }
 
         // Keep an earlier sibling's stop. Otherwise run the pending calls with
         // normal stop semantics, restoring the old state on cancellation.
-        let previous = (!matches!(self.execution.control, Resume::Stopped))
-            .then(|| std::mem::replace(&mut self.state, State::Running));
+        let previous =
+            (!self.execution.stopped).then(|| std::mem::replace(&mut self.state, State::Running));
         let mut agent = scopeguard::guard(self, |agent| {
             if agent.is_running()
                 && let Some(previous) = previous
@@ -108,19 +115,20 @@ impl Agent {
             if !execution.tools.is_empty()
                 && let Some(reason) = agent.stop_reason()
             {
-                // Both stops take priority over a retry error. Only feedback
-                // lets the same batch continue after approval.
-                execution.control = if reason.is_feedback_required() {
-                    Resume::AwaitingFeedback
-                } else {
-                    Resume::Stopped
-                };
+                // The stop wins over earlier failures. Approval may resume the
+                // batch, and failures of the newly approved action still count.
+                execution.terminal_error = None;
+                execution.stopped = !reason.is_feedback_required();
             }
             agent.execution = execution;
         });
         let (agent, execution) = &mut *guard;
-        for call in calls {
-            if execution.needs_dispatch(call) {
+        let keys: Vec<_> = calls
+            .iter()
+            .map(|call| ExecutionKey(Arc::new(call.clone())))
+            .collect();
+        for (call, key) in calls.iter().zip(&keys) {
+            if execution.needs_dispatch(key) {
                 let tool = agent
                     .tools()
                     .iter()
@@ -128,13 +136,13 @@ impl Agent {
                     .cloned();
                 let context = Arc::clone(&agent.context);
                 invoke_hooks!(BeforeTool, *agent, call);
-                execution.dispatch(call, tool, context);
+                execution.dispatch(key, tool, context);
             }
         }
 
         let mut feedback = Vec::new();
-        for call in calls {
-            let result = execution.join(call).await?;
+        for (call, key) in calls.iter().zip(keys) {
+            let result = execution.join(&key).await?;
             invoke_hooks!(AfterTool from result.next_hook, *agent, call, &mut result.output);
             let (output, failure) = result.message(call, agent.context()).await;
             let awaiting_feedback = output.is_feedback_required() && !result.requested_feedback;
@@ -154,11 +162,10 @@ impl Agent {
                     .add_message(ChatMessage::ToolOutput(call.clone(), output))
                     .await?;
             }
-            execution.tools.remove(call);
+            execution.tools.remove(&key);
         }
 
         if !agent.is_stopped()
-            && matches!(execution.control, Resume::Ready)
             && let Some((call, _)) = execution.terminal_error.as_deref()
         {
             agent
@@ -220,11 +227,11 @@ impl ToolResult {
 
 impl ToolExecution {
     fn reset_batch(&mut self) {
-        self.control = Resume::Ready;
+        self.stopped = false;
         self.terminal_error = None;
     }
 
-    async fn join(&mut self, call: &ToolCall) -> Result<&mut ToolResult, AgentError> {
+    async fn join(&mut self, call: &ExecutionKey) -> Result<&mut ToolResult, AgentError> {
         if let Some(task) = self.tools.get_mut(call)
             && let DispatchedTool::Running(handle) = task
         {
@@ -232,7 +239,7 @@ impl ToolExecution {
                 Ok(result) => *task = DispatchedTool::Finished(result),
                 Err(err) => {
                     self.tools.remove(call);
-                    return Err(AgentError::ToolFailedToJoin(call.name().to_owned(), err));
+                    return Err(AgentError::ToolFailedToJoin(call.0.name().to_owned(), err));
                 }
             }
         }
@@ -258,8 +265,7 @@ impl ToolExecution {
 
     fn over_limit(&mut self, tool_call: &ToolCall, limit: usize) -> bool {
         let mut s = DefaultHasher::new();
-        // A model can retry the same action with a fresh call ID.
-        (tool_call.name(), tool_call.args()).hash(&mut s);
+        tool_call.hash(&mut s);
         let hash = s.finish();
 
         let retries = self.retries.entry(hash).or_default();
@@ -274,19 +280,30 @@ impl ToolExecution {
         }
         // A backend may save the last output before its write future returns.
         // Retire that task, but still deliver this batch's stop or error.
-        let recorded = history.iter().rev()
+        let open: HashSet<_> = pending.iter().map(|call| (call.id(), call)).collect();
+        let recorded: HashSet<_> = history
+            .iter()
+            .rev()
             .take_while(|message| !matches!(message, ChatMessage::Assistant(..)))
-            .any(|message| matches!(message, ChatMessage::ToolOutput(call, _) if self.tools.contains_key(call)));
-        let open: HashSet<_> = pending.iter().collect();
-        self.tools.retain(|call, _| open.contains(call.as_ref()));
-        if self.tools.is_empty() && !recorded {
+            .filter_map(|message| match message {
+                ChatMessage::ToolOutput(call, _) => Some((call.id(), call)),
+                _ => None,
+            })
+            .collect();
+        let mut saved = false;
+        self.tools.retain(|key, _| {
+            let call = (key.0.id(), key.0.as_ref());
+            saved |= recorded.contains(&call);
+            open.contains(&call)
+        });
+        if self.tools.is_empty() && !saved {
             self.reset_batch();
         }
     }
 
     // A hook can turn an already completed action into a feedback request.
     // Only the tool itself can tell us it paused before acting.
-    fn needs_dispatch(&self, call: &ToolCall) -> bool {
+    fn needs_dispatch(&self, call: &ExecutionKey) -> bool {
         matches!(
             self.tools.get(call),
             None | Some(DispatchedTool::Finished(ToolResult {
@@ -299,12 +316,11 @@ impl ToolExecution {
 
     fn dispatch(
         &mut self,
-        call: &ToolCall,
+        key: &ExecutionKey,
         tool: Option<Box<dyn Tool>>,
         context: Arc<dyn AgentContext>,
     ) {
-        let key = Arc::new(call.clone());
-        let tool_call = Arc::clone(&key);
+        let tool_call = Arc::clone(&key.0);
         if tool.is_some() {
             tracing::info!("Calling tool `{}`", tool_call.name());
         } else {
@@ -335,7 +351,8 @@ impl ToolExecution {
             .instrument(tool_span),
         );
 
-        self.tools.insert(key, DispatchedTool::Running(handle));
+        self.tools
+            .insert(key.clone(), DispatchedTool::Running(handle));
     }
 }
 

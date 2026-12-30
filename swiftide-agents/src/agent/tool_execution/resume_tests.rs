@@ -48,9 +48,25 @@ fn call(name: &str, id: &str) -> ToolCall {
     ToolCall::builder().name(name).id(id).build().unwrap()
 }
 
+#[test]
+fn separate_executions_share_the_retry_limit_for_the_same_action() {
+    use std::hash::{BuildHasher, BuildHasherDefault};
+    let hasher = BuildHasherDefault::<DefaultHasher>::default();
+    let first = call("charge", "one");
+    let retry = call("charge", "two");
+    assert_eq!(hasher.hash_one(&first), hasher.hash_one(&retry));
+    let mut execution = ToolExecution::default();
+    assert!(!execution.over_limit(&first, 1));
+    assert!(execution.over_limit(&retry, 1));
+    assert_ne!(
+        hasher.hash_one(ExecutionKey(Arc::new(first))),
+        hasher.hash_one(ExecutionKey(Arc::new(retry)))
+    );
+}
+
 #[tokio::test]
 async fn parallel_executions_keep_their_own_results_for_the_same_call_id() {
-    let payment = call("charge", "invoice");
+    let payment = ExecutionKey(Arc::new(call("charge", "invoice")));
     let mut first = ToolExecution::default();
     let mut second = ToolExecution::default();
     let first_charge = Charge {
@@ -384,10 +400,7 @@ async fn feedback_from_a_hook_does_not_repeat_a_completed_charge() {
     assert_eq!(charge.count.load(Ordering::SeqCst), 1);
 }
 
-#[tokio::test]
-async fn approval_still_takes_priority_over_a_retry_error_after_cancellation() {
-    let action = MockTool::new("action");
-    action.expect_invoke_ok(ToolOutput::text("approved"), None);
+async fn resume_after_approval(action: MockTool) -> Agent {
     let slow = Charge {
         receipt: Some("paid".into()),
         ..Charge::default()
@@ -428,7 +441,36 @@ async fn approval_still_takes_priority_over_a_retry_error_after_cancellation() {
         .feedback_received(&approval, &ToolFeedback::approved())
         .await
         .unwrap();
+    agent
+}
+
+#[tokio::test]
+async fn approval_still_takes_priority_over_a_retry_error_after_cancellation() {
+    let action = MockTool::new("action");
+    action.expect_invoke_ok(ToolOutput::text("approved"), None);
+    let mut agent = resume_after_approval(action).await;
     assert!(matches!(agent.resume_tools().await.unwrap(), Resume::Ready));
+    assert_eq!(agent.history().await.unwrap().len(), 4);
+}
+
+#[tokio::test]
+async fn an_approved_action_can_reach_its_own_retry_limit() {
+    let action = MockTool::new("action");
+    action.expect_invoke(
+        Err(ToolError::unknown(anyhow::anyhow!(
+            "approved action failed"
+        ))),
+        None,
+    );
+    let mut agent = resume_after_approval(action).await;
+    assert!(matches!(
+        agent.resume_tools().await,
+        Err(AgentError::ToolError(_))
+    ));
+    assert_eq!(
+        agent.stop_reason(),
+        Some(&StopReason::ToolCallsOverLimit(call("action", "two")))
+    );
     assert_eq!(agent.history().await.unwrap().len(), 4);
 }
 
