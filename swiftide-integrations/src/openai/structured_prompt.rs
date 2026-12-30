@@ -62,13 +62,14 @@ impl<
         prompt: Prompt,
         schema: Schema,
     ) -> Result<serde_json::Value, LanguageModelError> {
-        let span = swiftide_core::telemetry::model_span(
+        #[cfg(feature = "otel")]
+        let span = swiftide_otel::telemetry::model_span(
             super::provider_name::<C>(),
-            self.default_options.prompt_model.as_deref(),
+            self.default_options.request_model(),
             None,
             false,
         );
-        swiftide_core::telemetry::request(span, async {
+        let call = async {
             if self.is_responses_api_enabled() {
                 return self
                     .structured_prompt_via_responses_api(prompt, schema)
@@ -116,6 +117,7 @@ impl<
                 .create_byot(body)
                 .await
                 .map_err(openai_error_to_language_model_error)?;
+            #[cfg(feature = "otel")]
             super::record_response(&response);
 
             let usage = response.usage.as_ref().map(Usage::from);
@@ -152,8 +154,10 @@ impl<
 
             // Extract and return the content of the response, returning an error if not found.
             Ok(parsed)
-        })
-        .await
+        };
+        #[cfg(feature = "otel")]
+        let call = swiftide_otel::telemetry::request(span, call);
+        call.await
     }
 }
 

@@ -22,13 +22,14 @@ impl DynStructuredPrompt for Mistral {
         prompt: Prompt,
         schema: Schema,
     ) -> Result<serde_json::Value, LanguageModelError> {
-        let span = swiftide_core::telemetry::model_span(
+        #[cfg(feature = "otel")]
+        let span = swiftide_otel::telemetry::model_span(
             "mistral",
-            self.default_options.prompt_model.as_deref(),
+            self.default_options.request_model(),
             None,
             false,
         );
-        swiftide_core::telemetry::request(span, async {
+        let call = async {
             let request =
                 ChatCompletionRequest::from(vec![ChatMessage::new_user(prompt.render()?)]);
             let content = self
@@ -37,7 +38,9 @@ impl DynStructuredPrompt for Mistral {
                 .message
                 .ok_or_else(|| LanguageModelError::permanent("Expected content in response"))?;
             serde_json::from_str(&content).map_err(LanguageModelError::permanent)
-        })
-        .await
+        };
+        #[cfg(feature = "otel")]
+        let call = swiftide_otel::telemetry::request(span, call);
+        call.await
     }
 }

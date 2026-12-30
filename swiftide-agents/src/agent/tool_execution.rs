@@ -217,16 +217,24 @@ impl ToolResult {
                 (message, failure)
             }
         };
+        #[cfg(feature = "otel")]
         if failure.is_some() || matches!(message, ToolOutput::Fail(_) | ToolOutput::AgentFailed(_))
         {
             self.span
                 .record("error.type", "tool_error")
                 .record("otel.status_code", "ERROR");
         }
+        #[cfg(feature = "otel")]
         if message.is_feedback_required() {
             self.span.record("swiftide.approval_required", true);
         }
         self.span.in_scope(|| trace_tool_output(call, &message));
+        // A hook can park this result until a later invocation. Release the
+        // parent chain before waiting for feedback or writing history.
+        #[cfg(feature = "otel")]
+        {
+            self.span = tracing::Span::none();
+        }
         (message, failure)
     }
 }
@@ -333,6 +341,10 @@ impl ToolExecution {
             tracing::warn!("Tool {} not found", tool_call.name());
         }
 
+        #[cfg(not(feature = "otel"))]
+        let span =
+            tracing::info_span!("tool", otel.name = %format_args!("tool.{}", tool_call.name()));
+        #[cfg(feature = "otel")]
         let span = tracing::info_span!(target: "swiftide::gen_ai", "tool",
             otel.name = %format_args!("execute_tool {}",tool_call.name()),
             gen_ai.operation.name = "execute_tool",
@@ -410,6 +422,8 @@ fn pending_tool_calls(messages: &[ChatMessage]) -> Vec<ToolCall> {
 /// Hooks can truncate or summarize large outputs; recording the raw output would make tracing
 /// layers copy it regardless.
 fn trace_tool_output(tool_call: &ToolCall, output: &ToolOutput) {
+    #[cfg(feature = "otel")]
+    swiftide_otel::tool_details(tool_call.name(), tool_call.args(), output.as_text());
     if cfg!(feature = "langfuse") {
         debug!(
             langfuse.output = %output,
@@ -417,8 +431,6 @@ fn trace_tool_output(tool_call: &ToolCall, output: &ToolOutput) {
             tool_name = tool_call.name(),
         );
     } else {
-        #[cfg(feature = "otel")]
-        swiftide_otel::tool_details(tool_call.name(), tool_call.args(), output.as_text());
         debug!(tool_name = tool_call.name(), "Completed tool call");
     }
 }

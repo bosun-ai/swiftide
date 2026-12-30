@@ -169,6 +169,14 @@ pub struct Options {
 }
 
 impl Options {
+    #[cfg(feature = "otel")]
+    fn request_model(&self) -> Option<&str> {
+        match self.extra_body.get("model") {
+            Some(model) => model.as_str(),
+            None => self.prompt_model.as_deref(),
+        }
+    }
+
     pub fn builder() -> OptionsBuilder {
         OptionsBuilder::default()
     }

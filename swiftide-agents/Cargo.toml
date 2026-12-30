@@ -72,7 +72,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 mcp = ["dep:rmcp", "dep:url"]
 mcp-http = ["mcp", "rmcp/transport-streamable-http-client-reqwest", "rmcp/reqwest"]
 json-schema = ["swiftide-core/json-schema"]
-otel = ["dep:swiftide-otel"]
+otel = ["dep:swiftide-otel", "swiftide-tasks/otel"]
 langfuse = []
 
 [[example]]

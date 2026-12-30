@@ -1,6 +1,6 @@
 # Inspect Swiftide operations with OpenTelemetry
 
-Swiftide emits Rust `tracing` spans. Applications choose the subscriber, sampling policy, resource,
+Enable the `otel` feature on `swiftide` to compile the GenAI instrumentation. If you use individual crates, enable `otel` on each producer you need. With the feature off, ordinary Rust `tracing` diagnostics remain available. Applications choose the subscriber, sampling policy, resource,
 exporters and shutdown timing. The [standalone applications](../otel_setup.rs) share a working
 OTLP/HTTP configuration. No exporter runs just because you enable a Cargo feature.
 
@@ -92,6 +92,12 @@ These conventions are under development. The table describes this implementation
 | Pipelines | Indexing and query stages, retrieval count and duration, dense and sparse embeddings, reranking and scoring events. |
 | Tasks | Swiftide run, resume and branch spans. |
 
+Per-operation token histograms include a zero sample when usage is unavailable, as specified for
+[inference](https://github.com/open-telemetry/semantic-conventions-genai/blob/v0.1.0/docs/gen-ai/gen-ai-token-metrics.md)
+and [embeddings](https://github.com/open-telemetry/semantic-conventions-genai/blob/v0.1.0/docs/gen-ai/client-embeddings.md).
+Usage counters only include positive reported counts. Aggregate counts use the `unknown` modality.
+Time to first chunk and subsequent intervals exclude empty events, usage updates and local snapshots.
+
 The Langfuse layer and feature remain available for compatibility and are deprecated.
 Remove the `langfuse` feature and `LangfuseLayer` from your subscriber, enable `otel`, and
 configure your OTLP destination. To keep Langfuse, route traces to its OTLP endpoint through
@@ -99,4 +105,4 @@ your collector. Keep credentials in the collector's secret configuration. Existi
 recorders continue to work independently.
 
 Run `cargo test -p swiftide-otel` for SDK assertions and
-`cargo bench -p swiftide-otel --bench operations` for subscriber overhead without network I/O.
+`cargo bench -p swiftide-otel --bench operations` for subscriber overhead with in-memory aggregation and no network I/O.

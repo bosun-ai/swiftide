@@ -1,6 +1,9 @@
 //! Shared `GenAI` tracing callsites. Export and subscriber configuration belong to applications.
-use crate::chat_completion::{ChatCompletionStream, Usage, errors::LanguageModelError};
-use std::time::Instant;
+use std::{cell::Cell, time::Instant};
+use swiftide_core::chat_completion::{
+    ChatCompletionRequest, ChatCompletionResponse, ChatCompletionStream, ChatMessage,
+    ChatMessageContentPart, Usage, errors::LanguageModelError,
+};
 use tracing::{Instrument as _, Span, field::Empty};
 
 /// Create one span at the provider boundary, before dispatching the request.
@@ -97,6 +100,38 @@ pub async fn request<T>(
         .inspect_err(|err| failed(&span, err))
 }
 
+// A provider may enter a nested span (e.g. Langfuse) while polling. Scope
+// this borrow to a single synchronous poll, never across an await or task hop.
+scoped_tls::scoped_thread_local!(static STREAM: StreamState);
+
+pub fn current_model() -> Span {
+    if STREAM.is_set() {
+        STREAM.with(|state| state.span.clone())
+    } else {
+        Span::current()
+    }
+}
+
+pub fn record_usage(tokens: &Usage) {
+    if STREAM.is_set() {
+        STREAM.with(|state| state.latest_usage.set(Some(tokens.clone())));
+    } else {
+        usage(&Span::current(), tokens);
+    }
+}
+
+/// Call once for each decoded provider event carrying new output.
+pub fn received_chunk() {
+    if STREAM.is_set() {
+        STREAM.with(|state| {
+            if state.first.replace(false) {
+                state.span.record("gen_ai.response.time_to_first_chunk", state.started.elapsed().as_secs_f64());
+            }
+            tracing::trace!(target: "swiftide::metrics::chunk", parent: &state.span, "output chunk");
+        });
+    }
+}
+
 /// Keep the same request span through setup and polling, including early drop.
 pub async fn stream(
     span: Span,
@@ -105,33 +140,27 @@ pub async fn stream(
     if span.is_disabled() {
         return future.await;
     }
-    let started = Instant::now();
     let state = StreamState {
+        first: Cell::new(true),
+        started: Instant::now(),
         span,
         finished: false,
+        latest_usage: Cell::new(None),
     };
     let inner = future.instrument(state.span.clone()).await;
     let mut active = Some((inner, state));
-    let mut first = true;
     Box::pin(futures_util::stream::poll_fn(move |cx| {
         let Some((inner, state)) = active.as_mut() else {
             return std::task::Poll::Ready(None);
         };
         let entered = state.span.enter();
-        let item = std::task::ready!(inner.as_mut().poll_next(cx));
+        let item = std::task::ready!(STREAM.set(state, || inner.as_mut().poll_next(cx)));
         match &item {
             Some(Ok(chunk)) => {
-                if first {
-                    state.span.record(
-                        "gen_ai.response.time_to_first_chunk",
-                        started.elapsed().as_secs_f64(),
-                    );
-                    first = false;
-                } else {
-                    tracing::trace!(target: "swiftide::metrics::chunk", "output chunk");
-                }
+                // Some providers repeat cumulative usage on every delta. Keep
+                // the latest totals and record them once when the stream closes.
                 if let Some(tokens) = &chunk.usage {
-                    usage(&state.span, tokens);
+                    state.latest_usage.set(Some(tokens.clone()));
                 }
             }
             Some(Err(err)) => {
@@ -151,11 +180,53 @@ pub async fn stream(
 struct StreamState {
     span: Span,
     finished: bool,
+    first: Cell<bool>,
+    started: Instant,
+    latest_usage: Cell<Option<Usage>>,
 }
 impl Drop for StreamState {
     fn drop(&mut self) {
+        if let Some(tokens) = self.latest_usage.take() {
+            usage(&self.span, &tokens);
+        }
         if !self.finished {
             self.span.record("swiftide.cancelled", true);
         }
     }
+}
+
+pub async fn chat(
+    provider: &str,
+    model: Option<&str>,
+    input: &ChatCompletionRequest<'_>,
+    call: impl Future<Output = Result<ChatCompletionResponse, LanguageModelError>>,
+) -> Result<ChatCompletionResponse, LanguageModelError> {
+    let span = model_span(provider, model, None, false);
+    request(span, async {
+        let response = call.await?;
+        crate::details(
+            || {
+                input
+                    .messages()
+                    .iter()
+                    .rev()
+                    .find(|msg| matches!(msg, ChatMessage::User(_) | ChatMessage::UserWithParts(_)))
+                    .and_then(|msg| match msg {
+                        ChatMessage::User(text) => Some(text.as_str()),
+                        ChatMessage::UserWithParts(parts) => {
+                            parts.iter().find_map(|part| match part {
+                                ChatMessageContentPart::Text { text } => Some(text.as_str()),
+                                _ => None,
+                            })
+                        }
+                        _ => None,
+                    })
+            },
+            response.message(),
+            provider,
+            model,
+        );
+        Ok(response)
+    })
+    .await
 }

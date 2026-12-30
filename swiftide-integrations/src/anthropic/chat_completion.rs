@@ -28,88 +28,92 @@ impl ChatCompletion for Anthropic {
         &self,
         request: &ChatCompletionRequest<'_>,
     ) -> Result<ChatCompletionResponse, LanguageModelError> {
-        crate::telemetry::chat(
+        let call = async {
+            #[cfg(feature = "metrics")]
+            let model = &self.default_options.prompt_model;
+            let request = self.build_request(request)?;
+
+            let response = self
+                .client
+                .messages()
+                .create(request)
+                .await
+                .map_err(LanguageModelError::permanent)?;
+
+            let mut message = None;
+            let mut tool_calls = Vec::new();
+            for content in response.content.into_iter().flatten() {
+                match content {
+                    MessageContent::Text(text) if message.is_none() => {
+                        message = Some(text.text);
+                    }
+                    MessageContent::ToolUse(tool) => tool_calls.push(
+                        ToolCall::builder()
+                            .id(tool.id)
+                            .name(tool.name)
+                            .args(tool.input.to_string())
+                            .build()
+                            .expect("infallible"),
+                    ),
+                    _ => {}
+                }
+            }
+
+            let usage = response.usage.map(|usage| {
+                let prompt_tokens = usage.input_tokens.unwrap_or_default();
+                let completion_tokens = usage.output_tokens.unwrap_or_default();
+                Usage {
+                    prompt_tokens,
+                    completion_tokens,
+                    total_tokens: prompt_tokens + completion_tokens,
+                    details: None,
+                }
+            });
+
+            if let Some(usage) = &usage {
+                #[cfg(feature = "otel")]
+                swiftide_otel::telemetry::record_usage(usage);
+                #[cfg(feature = "metrics")]
+                emit_usage(
+                    model,
+                    usage.prompt_tokens.into(),
+                    usage.completion_tokens.into(),
+                    usage.total_tokens.into(),
+                    self.metric_metadata.as_ref(),
+                );
+
+                if let Some(callback) = &self.on_usage {
+                    callback(usage).await?;
+                }
+            }
+
+            Ok(ChatCompletionResponse {
+                message,
+                tool_calls: (!tool_calls.is_empty()).then_some(tool_calls),
+                usage,
+                ..Default::default()
+            })
+        };
+        #[cfg(feature = "otel")]
+        let call = swiftide_otel::telemetry::chat(
             "anthropic",
             Some(self.default_options.prompt_model.as_str()),
             request,
-            async {
-                #[cfg(feature = "metrics")]
-                let model = &self.default_options.prompt_model;
-                let request = self.build_request(request)?;
-
-                let response = self
-                    .client
-                    .messages()
-                    .create(request)
-                    .await
-                    .map_err(LanguageModelError::permanent)?;
-
-                let mut message = None;
-                let mut tool_calls = Vec::new();
-                for content in response.content.into_iter().flatten() {
-                    match content {
-                        MessageContent::Text(text) if message.is_none() => {
-                            message = Some(text.text);
-                        }
-                        MessageContent::ToolUse(tool) => tool_calls.push(
-                            ToolCall::builder()
-                                .id(tool.id)
-                                .name(tool.name)
-                                .args(tool.input.to_string())
-                                .build()
-                                .expect("infallible"),
-                        ),
-                        _ => {}
-                    }
-                }
-
-                let usage = response.usage.map(|usage| {
-                    let prompt_tokens = usage.input_tokens.unwrap_or_default();
-                    let completion_tokens = usage.output_tokens.unwrap_or_default();
-                    Usage {
-                        prompt_tokens,
-                        completion_tokens,
-                        total_tokens: prompt_tokens + completion_tokens,
-                        details: None,
-                    }
-                });
-
-                if let Some(usage) = &usage {
-                    swiftide_core::telemetry::usage(&tracing::Span::current(), usage);
-                    #[cfg(feature = "metrics")]
-                    emit_usage(
-                        model,
-                        usage.prompt_tokens.into(),
-                        usage.completion_tokens.into(),
-                        usage.total_tokens.into(),
-                        self.metric_metadata.as_ref(),
-                    );
-
-                    if let Some(callback) = &self.on_usage {
-                        callback(usage).await?;
-                    }
-                }
-
-                Ok(ChatCompletionResponse {
-                    message,
-                    tool_calls: (!tool_calls.is_empty()).then_some(tool_calls),
-                    usage,
-                    ..Default::default()
-                })
-            },
-        )
-        .await
+            call,
+        );
+        call.await
     }
 
     #[tracing::instrument(skip_all)]
     async fn complete_stream(&self, request: &ChatCompletionRequest<'_>) -> ChatCompletionStream {
-        let span = swiftide_core::telemetry::model_span(
+        #[cfg(feature = "otel")]
+        let span = swiftide_otel::telemetry::model_span(
             "anthropic",
             Some(self.default_options.prompt_model.as_str()),
             None,
             true,
         );
-        swiftide_core::telemetry::stream(span, async {
+        let call = async {
             #[cfg(feature = "metrics")]
             let model = &self.default_options.prompt_model;
             let request = match self.build_request(request) {
@@ -168,8 +172,10 @@ impl ChatCompletion for Anthropic {
             )
             .fuse()
             .boxed()
-        })
-        .await
+        };
+        #[cfg(feature = "otel")]
+        let call = swiftide_otel::telemetry::stream(span, call);
+        call.await
     }
 }
 
@@ -180,24 +186,40 @@ fn append_delta_from_chunk(chunk: &MessagesStreamEvent, response: &mut ChatCompl
             content_block: MessageContent::ToolUse(tool_use),
         } => {
             response.append_tool_call_delta(*index, Some(&tool_use.id), Some(&tool_use.name), None);
+            #[cfg(feature = "otel")]
+            if !tool_use.name.is_empty() {
+                swiftide_otel::telemetry::received_chunk();
+            }
         }
         MessagesStreamEvent::ContentBlockStart {
             content_block: MessageContent::Text(text),
             ..
         } => {
             response.append_message_delta(Some(&text.text));
+            #[cfg(feature = "otel")]
+            if !text.text.is_empty() {
+                swiftide_otel::telemetry::received_chunk();
+            }
         }
         MessagesStreamEvent::ContentBlockDelta {
             delta: ContentBlockDelta::TextDelta { text },
             ..
         } => {
             response.append_message_delta(Some(text));
+            #[cfg(feature = "otel")]
+            if !text.is_empty() {
+                swiftide_otel::telemetry::received_chunk();
+            }
         }
         MessagesStreamEvent::ContentBlockDelta {
             index,
             delta: ContentBlockDelta::InputJsonDelta { partial_json },
         } => {
             response.append_tool_call_delta(*index, None, None, Some(partial_json));
+            #[cfg(feature = "otel")]
+            if !partial_json.is_empty() {
+                swiftide_otel::telemetry::received_chunk();
+            }
         }
         MessagesStreamEvent::MessageDelta {
             usage: Some(usage), ..

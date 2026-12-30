@@ -27,13 +27,14 @@ impl DynStructuredPrompt for AwsBedrock {
         prompt: Prompt,
         schema: Schema,
     ) -> Result<serde_json::Value, LanguageModelError> {
-        let span = swiftide_core::telemetry::model_span(
+        #[cfg(feature = "otel")]
+        let span = swiftide_otel::telemetry::model_span(
             "aws.bedrock",
             self.prompt_model().ok(),
             None,
             false,
         );
-        swiftide_core::telemetry::request(span, async {
+        let call = async {
             let prompt_text = prompt.render()?;
             let model = self.prompt_model()?;
             let schema_json =
@@ -153,8 +154,10 @@ impl DynStructuredPrompt for AwsBedrock {
                 .inspect_err(|error| {
                     Self::track_failure(model, tracking_request.as_ref(), Some(&completion), error);
                 })
-        })
-        .await
+        };
+        #[cfg(feature = "otel")]
+        let call = swiftide_otel::telemetry::request(span, call);
+        call.await
     }
 }
 

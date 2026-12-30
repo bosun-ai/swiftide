@@ -10,10 +10,8 @@ use opentelemetry_sdk::{
     metrics::{InMemoryMetricExporter, SdkMeterProvider},
     trace::{InMemorySpanExporter, SdkTracerProvider},
 };
-use swiftide_core::{
-    chat_completion::{ChatCompletionResponse, Usage},
-    telemetry,
-};
+use swiftide_core::chat_completion::{ChatCompletionResponse, Usage};
+use swiftide_otel::telemetry;
 use swiftide_otel::{Content, GenAiEvents, GenAiMetrics, OpenTelemetryLayer};
 use tracing_subscriber::prelude::*;
 
@@ -43,12 +41,16 @@ async fn streaming_keeps_parent_and_reports_final_usage_once() {
         ..Default::default()
     };
     let mut stream = telemetry::stream(span, async {
-        Box::pin(futures_util::stream::iter([
+        let chunks = futures_util::stream::iter([
             Ok(ChatCompletionResponse::default()),
-            Ok(chunk),
-        ])) as swiftide_core::ChatCompletionStream
+            Ok(ChatCompletionResponse::default()),
+        ])
+        .inspect(|_| telemetry::received_chunk());
+        let snapshot = futures_util::stream::once(async { Ok(chunk) });
+        Box::pin(chunks.chain(snapshot)) as swiftide_core::ChatCompletionStream
     })
     .await;
+    assert!(stream.next().await.unwrap().is_ok());
     assert!(stream.next().await.unwrap().is_ok());
     assert!(stream.next().await.unwrap().is_ok());
     assert!(stream.next().await.is_none());
@@ -66,15 +68,48 @@ async fn streaming_keeps_parent_and_reports_final_usage_once() {
     );
     meters.force_flush().unwrap();
     let data = metrics.get_finished_metrics().unwrap();
+    for metric in data
+        .iter()
+        .flat_map(opentelemetry_sdk::metrics::data::ResourceMetrics::scope_metrics)
+        .flat_map(opentelemetry_sdk::metrics::data::ScopeMetrics::metrics)
+    {
+        use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData};
+        if let AggregatedMetrics::U64(MetricData::Sum(sum)) = metric.data() {
+            for point in sum.data_points() {
+                assert!(point.value() > 0);
+                assert!(
+                    point
+                        .attributes()
+                        .any(|a| a.key.as_str() == "gen_ai.token.modality"
+                            && a.value.as_str() == "unknown")
+                );
+            }
+        }
+    }
     for name in [
+        "gen_ai.client.inference.time_to_first_chunk",
         "gen_ai.client.inference.duration",
         "gen_ai.client.inference.time_per_output_chunk",
     ] {
-        assert!(
-            data.iter()
-                .flat_map(opentelemetry_sdk::metrics::data::ResourceMetrics::scope_metrics)
-                .flat_map(opentelemetry_sdk::metrics::data::ScopeMetrics::metrics)
-                .any(|m| m.name() == name && m.unit() == "s")
+        use opentelemetry_sdk::metrics::data::{
+            AggregatedMetrics, MetricData, ResourceMetrics, ScopeMetrics,
+        };
+        let metric = data
+            .iter()
+            .flat_map(ResourceMetrics::scope_metrics)
+            .flat_map(ScopeMetrics::metrics)
+            .find(|m| m.name() == name)
+            .unwrap();
+        assert_eq!(metric.unit(), "s");
+        let AggregatedMetrics::F64(MetricData::Histogram(histogram)) = metric.data() else {
+            panic!("expected duration histogram");
+        };
+        assert_eq!(
+            histogram
+                .data_points()
+                .map(opentelemetry_sdk::metrics::data::HistogramDataPoint::count)
+                .sum::<u64>(),
+            1
         );
     }
 }
@@ -227,5 +262,110 @@ fn nested_agent_calls_are_counted_once_by_their_immediate_owner() {
                 .any(|a| a.key.as_str() == "gen_ai.agent.name" && a.value.as_str() == owner);
             assert_eq!(point.sum(), u64::from(owns_call));
         }
+    }
+}
+
+#[test]
+fn unknown_usage_counts_an_operation_without_incrementing_usage_counters() {
+    use opentelemetry_sdk::metrics::data::{
+        AggregatedMetrics, MetricData, ResourceMetrics, ScopeMetrics,
+    };
+    let metrics = InMemoryMetricExporter::default();
+    let meters = SdkMeterProvider::builder()
+        .with_periodic_exporter(metrics.clone())
+        .build();
+    let subscriber = tracing_subscriber::registry().with(GenAiMetrics::new(&meters.meter("test")));
+    tracing::subscriber::with_default(subscriber, || {
+        drop(telemetry::model_span("openai", Some("test"), None, false));
+        drop(telemetry::model_span(
+            "fastembed",
+            Some("test"),
+            Some(1),
+            false,
+        ));
+    });
+    meters.force_flush().unwrap();
+    let data = metrics.get_finished_metrics().unwrap();
+    let mut samples = 0;
+    for metric in data
+        .iter()
+        .flat_map(ResourceMetrics::scope_metrics)
+        .flat_map(ScopeMetrics::metrics)
+    {
+        assert!(!metric.name().contains(".usage."));
+        if let AggregatedMetrics::U64(MetricData::Histogram(histogram)) = metric.data() {
+            for point in histogram.data_points() {
+                samples += point.count();
+                assert_eq!(point.sum(), 0);
+            }
+        }
+    }
+    assert_eq!(samples, 3);
+}
+
+#[tokio::test]
+async fn nested_provider_spans_do_not_steal_stream_metadata_or_recovered_usage() {
+    let exported = InMemorySpanExporter::default();
+    let sdk = SdkTracerProvider::builder()
+        .with_simple_exporter(exported.clone())
+        .build();
+    let subscriber =
+        tracing_subscriber::registry().with(OpenTelemetryLayer::new(sdk.tracer("test")));
+    let _subscriber = tracing::subscriber::set_default(subscriber);
+    let span = telemetry::model_span("mistral", Some("test"), None, true);
+    let mut stream = telemetry::stream(span, async {
+        Box::pin(futures_util::stream::once(async {
+            let _nested = tracing::info_span!("stream").entered();
+            telemetry::current_model().record("gen_ai.response.id", "response-1");
+            telemetry::record_usage(&Usage {
+                prompt_tokens: 9,
+                ..Default::default()
+            });
+            Err(
+                swiftide_core::chat_completion::errors::LanguageModelError::transient(
+                    "broken frame",
+                ),
+            )
+        })) as swiftide_core::ChatCompletionStream
+    })
+    .await;
+    assert!(stream.next().await.unwrap().is_err());
+    drop(stream);
+    let spans = exported.get_finished_spans().unwrap();
+    let model = spans.iter().find(|s| s.name == "chat test").unwrap();
+    assert!(model.attributes.iter().any(|a| a.key.as_str() == "gen_ai.response.id" && a.value == Value::from("response-1")));
+    assert!(
+        model
+            .attributes
+            .iter()
+            .any(|a| a.key.as_str() == "gen_ai.usage.input_tokens" && a.value == Value::I64(9))
+    );
+    assert!(
+        !model
+            .attributes
+            .iter()
+            .any(|a| a.key.as_str() == "gen_ai.response.time_to_first_chunk")
+    );
+}
+
+#[tokio::test]
+async fn content_policy_sees_only_the_latest_user_turn() {
+    use swiftide_core::chat_completion::{ChatMessage, ChatMessageContentPart};
+    let subscriber = tracing_subscriber::registry().with(Content::new(|text| {
+        assert_eq!(text, "new question");
+        None
+    }));
+    let _subscriber = tracing::subscriber::set_default(subscriber);
+    for parts in [vec![ChatMessageContentPart::text("new question")], vec![]] {
+        let request = vec![
+            ChatMessage::new_user("old secret"),
+            ChatMessage::new_user_with_parts(parts),
+        ]
+        .into();
+        telemetry::chat("openai", Some("test"), &request, async {
+            Ok(ChatCompletionResponse::default())
+        })
+        .await
+        .unwrap();
     }
 }

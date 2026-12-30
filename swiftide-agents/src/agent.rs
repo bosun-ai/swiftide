@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 mod tool_execution;
+#[cfg(feature = "otel")]
 mod usage;
-use usage::InvocationUsage;
 
 use crate::{
     default_context::DefaultContext,
@@ -136,6 +136,9 @@ pub struct Agent {
     #[cfg(feature = "otel")]
     #[builder(setter(skip))]
     approval_link: Option<swiftide_otel::InvocationLink>,
+    #[cfg(feature = "otel")]
+    #[builder(setter(skip))]
+    invocation_usage: usage::InvocationUsage,
 }
 
 impl Clone for Agent {
@@ -158,6 +161,8 @@ impl Clone for Agent {
             execution: ToolExecution::default(),
             #[cfg(feature = "otel")]
             approval_link: None,
+            #[cfg(feature = "otel")]
+            invocation_usage: usage::InvocationUsage::default(),
         }
     }
 }
@@ -379,6 +384,10 @@ impl Agent {
     /// # Errors
     ///
     /// Errors if anything goes wrong, see `AgentError` for more details.
+    #[cfg_attr(
+        not(feature = "otel"),
+        tracing::instrument(skip_all, name = "agent.query", err)
+    )]
     pub async fn query(&mut self, query: impl Into<Prompt>) -> Result<(), AgentError> {
         let query = query
             .into()
@@ -407,6 +416,10 @@ impl Agent {
     /// # Errors
     ///
     /// Errors if anything goes wrong, see `AgentError` for more details.
+    #[cfg_attr(
+        not(feature = "otel"),
+        tracing::instrument(skip_all, name = "agent.query_once", err)
+    )]
     pub async fn query_once(&mut self, query: impl Into<Prompt>) -> Result<(), AgentError> {
         self.run_agent(Some(query), true).await
     }
@@ -419,6 +432,10 @@ impl Agent {
     /// # Errors
     ///
     /// Errors if anything goes wrong, see `AgentError` for more details.
+    #[cfg_attr(
+        not(feature = "otel"),
+        tracing::instrument(skip_all, name = "agent.run", err)
+    )]
     pub async fn run(&mut self) -> Result<(), AgentError> {
         self.run_agent(None::<Prompt>, false).await
     }
@@ -429,6 +446,10 @@ impl Agent {
     /// # Errors
     ///
     /// Errors if anything goes wrong, see `AgentError` for more details.
+    #[cfg_attr(
+        not(feature = "otel"),
+        tracing::instrument(skip_all, name = "agent.run_once", err)
+    )]
     pub async fn run_once(&mut self) -> Result<(), AgentError> {
         self.run_agent(None::<Prompt>, true).await
     }
@@ -446,7 +467,7 @@ impl Agent {
             .map_err(AgentError::MessageHistoryError)
     }
 
-    #[tracing::instrument(
+    #[cfg_attr(feature="otel",tracing::instrument(
         target = "swiftide::gen_ai",
         skip_all,
         name = "invoke_agent",
@@ -460,7 +481,7 @@ impl Agent {
             gen_ai.usage.output_tokens,
             swiftide.stop_reason
         )
-    )]
+    ))]
     pub(crate) async fn run_agent(
         &mut self,
         maybe_query: Option<impl Into<Prompt>>,
@@ -470,22 +491,37 @@ impl Agent {
         if let Some(link) = self.approval_link.take() {
             link.link_to_current();
         }
-        let mut usage = InvocationUsage::default();
-        let result = self
-            .run_invocation(maybe_query, just_once, &mut usage)
-            .await;
-        let span = tracing::Span::current();
-        usage.record(&span);
-        if result.is_err() {
-            span.record("error.type", "agent_error")
-                .record("otel.status_code", "ERROR");
-        }
         #[cfg(feature = "otel")]
-        if matches!(
-            self.stop_reason(),
-            Some(StopReason::FeedbackRequired { .. })
-        ) {
-            self.approval_link = swiftide_otel::InvocationLink::current();
+        {
+            self.invocation_usage = usage::InvocationUsage::default();
+        }
+        let result = self.run_invocation(maybe_query, just_once).await;
+        #[cfg(feature = "otel")]
+        {
+            let span = tracing::Span::current();
+            self.invocation_usage.record(&span);
+            if result.is_err() {
+                span.record("error.type", "agent_error")
+                    .record("otel.status_code", "ERROR");
+            }
+            if let Some(reason) = self.stop_reason() {
+                span.record(
+                    "swiftide.stop_reason",
+                    match reason {
+                        StopReason::RequestedByTool(..) => "tool",
+                        StopReason::AgentFailed(_) => "failed",
+                        StopReason::ToolCallsOverLimit(_) => "tool_limit",
+                        StopReason::FeedbackRequired { .. } => "feedback_required",
+                        StopReason::Error => "error",
+                        StopReason::NoNewMessages => "no_messages",
+                        StopReason::Other(_) => "other",
+                    },
+                );
+
+                if matches!(reason, StopReason::FeedbackRequired { .. }) {
+                    self.approval_link = swiftide_otel::InvocationLink::current();
+                }
+            }
         }
         result
     }
@@ -494,7 +530,6 @@ impl Agent {
         &mut self,
         maybe_query: Option<impl Into<Prompt>>,
         just_once: bool,
-        usage: &mut InvocationUsage,
     ) -> Result<(), AgentError> {
         let maybe_query = maybe_query
             .map(|q| q.into().render())
@@ -548,7 +583,7 @@ impl Agent {
                 agent.state = state::State::Stopped(StopReason::Other("Run cancelled".into()));
             }
         });
-        if let Err(err) = agent.run_loop(just_once, usage).await {
+        if let Err(err) = agent.run_loop(just_once).await {
             agent.stop_with_error(&err).await;
             tracing::error!(error = ?err, "Agent stopped with error {err}");
             return Err(err);
@@ -559,11 +594,7 @@ impl Agent {
         Ok(())
     }
 
-    async fn run_loop(
-        &mut self,
-        just_once: bool,
-        usage: &mut InvocationUsage,
-    ) -> Result<(), AgentError> {
+    async fn run_loop(&mut self, just_once: bool) -> Result<(), AgentError> {
         let mut loop_counter = 0;
 
         while self.is_running()
@@ -584,7 +615,7 @@ impl Agent {
                 continue;
             }
 
-            self.step(&messages, loop_counter, usage).await?;
+            self.step(&messages, loop_counter).await?;
 
             if just_once {
                 break;
@@ -595,12 +626,12 @@ impl Agent {
         Ok(())
     }
 
-    #[tracing::instrument(target="swiftide::gen_ai", skip_all, fields(otel.name=%format_args!("step {step_count}")))]
+    #[cfg_attr(feature="otel", tracing::instrument(target="swiftide::gen_ai", skip_all, fields(otel.name=%format_args!("step {step_count}"))))]
+    #[cfg_attr(not(feature = "otel"), tracing::instrument(skip(self, messages), err))]
     async fn step(
         &mut self,
         messages: &[ChatMessage],
         step_count: usize,
-        usage: &mut InvocationUsage,
     ) -> Result<(), AgentError> {
         debug!(
             tools = self.tools.len(),
@@ -634,8 +665,9 @@ impl Agent {
                 .map_err(AgentError::CompletionsFailed)
         }?;
 
+        #[cfg(feature = "otel")]
         if let Some(tokens) = response.usage.as_ref() {
-            usage.include(tokens);
+            self.invocation_usage.include(tokens);
         }
 
         // The arg preprocessor helps avoid common llm errors.
@@ -718,18 +750,6 @@ impl Agent {
         }
 
         let reason = reason.into();
-        tracing::Span::current().record(
-            "swiftide.stop_reason",
-            match &reason {
-                StopReason::RequestedByTool(..) => "tool",
-                StopReason::AgentFailed(_) => "failed",
-                StopReason::ToolCallsOverLimit(_) => "tool_limit",
-                StopReason::FeedbackRequired { .. } => "feedback_required",
-                StopReason::Error => "error",
-                StopReason::NoNewMessages => "no_messages",
-                StopReason::Other(_) => "other",
-            },
-        );
         invoke_hooks!(OnStop, self, reason.clone(), None);
 
         if cfg!(feature = "langfuse") {

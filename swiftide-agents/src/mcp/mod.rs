@@ -224,12 +224,11 @@ impl<H: Service<RoleClient>> McpClient<H> {
 
     fn request<T>(
         &self,
-        span: tracing::Span,
+        #[cfg(feature = "otel")] span: tracing::Span,
         future: impl Future<Output = Result<T, rmcp::ServiceError>>,
     ) -> impl Future<Output = Result<T>> {
-        use tracing::Instrument as _;
-        async move {
-            let result = if self.service.is_closed() {
+        let request = async move {
+            if self.service.is_closed() {
                 Err(anyhow::anyhow!("MCP connection closed"))
             } else if let Some(timeout) = self.options.timeout {
                 tokio::time::timeout(timeout, future)
@@ -238,13 +237,19 @@ impl<H: Service<RoleClient>> McpClient<H> {
                     .and_then(|response| response.map_err(Into::into))
             } else {
                 future.await.map_err(Into::into)
-            };
-            result.inspect_err(|_| record_failure())
-        }
-        .instrument(span)
+            }
+        };
+        #[cfg(feature = "otel")]
+        let request = {
+            use futures_util::TryFutureExt as _;
+            use tracing::Instrument as _;
+            request.inspect_err(|_| record_failure()).instrument(span)
+        };
+        request
     }
 }
 
+#[cfg(feature = "otel")]
 fn request_span(method: &'static str, name: Option<&str>) -> tracing::Span {
     use tracing::field::Empty;
     let tool = method == "tools/call";
@@ -259,6 +264,7 @@ fn request_span(method: &'static str, name: Option<&str>) -> tracing::Span {
     )
 }
 
+#[cfg(feature = "otel")]
 fn record_failure() {
     tracing::Span::current()
         .record("otel.status_code", "ERROR")

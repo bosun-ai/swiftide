@@ -44,6 +44,7 @@ test-case = { workspace = true }
 temp-dir = { workspace = true }
 
 [features]
+otel = []
 # TODO: Should not depend on integrations, transformers that use them should be in integrations instead and re-exported from root for convencience
 tree-sitter = []
 

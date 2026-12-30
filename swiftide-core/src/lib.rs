@@ -94,6 +94,3 @@ pub mod metrics;
 
 /// Pipeline statistics collection for monitoring and observability
 pub mod statistics;
-
-#[doc(hidden)]
-pub mod telemetry;

@@ -71,6 +71,7 @@ pub struct FastEmbed {
     embedding_model: Arc<tokio::sync::Mutex<EmbeddingModelType>>,
     #[builder(default = "Some(DEFAULT_BATCH_SIZE)")]
     batch_size: Option<usize>,
+    #[cfg(feature = "otel")]
     #[builder(default, setter(into, strip_option))]
     model_name: Option<String>,
 }
@@ -90,7 +91,10 @@ impl FastEmbed {
     ///
     /// Errors if the build fails
     pub fn try_default() -> Result<Self> {
-        Self::builder().model_name("BAAI/bge-small-en-v1.5").build()
+        let builder = Self::builder();
+        #[cfg(feature = "otel")]
+        let builder = builder.model_name("BAAI/bge-small-en-v1.5");
+        builder.build()
     }
 
     /// Tries to build a default `FastEmbed` for sparse embeddings using Splade
@@ -99,8 +103,10 @@ impl FastEmbed {
     ///
     /// Errors if the build fails
     pub fn try_default_sparse() -> Result<Self> {
-        Self::builder()
-            .model_name("Qdrant/Splade_PP_en_v1")
+        let builder = Self::builder();
+        #[cfg(feature = "otel")]
+        let builder = builder.model_name("Qdrant/Splade_PP_en_v1");
+        builder
             .embedding_model(SparseTextEmbedding::try_new(
                 fastembed::SparseInitOptions::default(),
             )?)

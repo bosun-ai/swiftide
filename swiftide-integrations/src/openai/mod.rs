@@ -263,6 +263,14 @@ pub struct Options {
 }
 
 impl Options {
+    #[cfg(feature = "otel")]
+    fn request_model(&self) -> Option<&str> {
+        match self.extra_body.get("model") {
+            Some(model) => model.as_str(),
+            None => self.prompt_model.as_deref(),
+        }
+    }
+
     /// Creates a new `OptionsBuilder` for constructing `Options` instances.
     pub fn builder() -> OptionsBuilder {
         OptionsBuilder::default()
@@ -693,6 +701,7 @@ pub fn openai_error_to_language_model_error(e: OpenAIError) -> LanguageModelErro
     provider_error::openai_error_to_language_model_error(e)
 }
 
+#[cfg(feature = "otel")]
 fn provider_name<C: async_openai::config::Config + Default + 'static>() -> &'static str {
     use std::any::TypeId;
     let client = TypeId::of::<GenericOpenAI<C>>();
@@ -722,11 +731,11 @@ fn provider_name<C: async_openai::config::Config + Default + 'static>() -> &'sta
     "openai"
 }
 
+#[cfg(feature = "otel")]
 fn record_response(response: &async_openai::types::chat::CreateChatCompletionResponse) {
     tracing::Span::current()
         .record("gen_ai.response.id", &response.id)
         .record("gen_ai.response.model", &response.model);
-    #[cfg(feature = "otel")]
     record_reasons(
         response
             .choices

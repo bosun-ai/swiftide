@@ -10807,6 +10807,7 @@ dependencies = [
  "futures-util",
  "opentelemetry",
  "opentelemetry_sdk",
+ "scoped-tls",
  "swiftide-core",
  "tokio",
  "tracing",

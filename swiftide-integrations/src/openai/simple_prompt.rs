@@ -51,13 +51,14 @@ impl<
         tracing::instrument(skip_all, err(level = "warn"), fields(langfuse.type = "GENERATION"))
     )]
     async fn prompt(&self, prompt: Prompt) -> Result<String, LanguageModelError> {
-        let span = swiftide_core::telemetry::model_span(
+        #[cfg(feature = "otel")]
+        let span = swiftide_otel::telemetry::model_span(
             super::provider_name::<C>(),
-            self.default_options.prompt_model.as_deref(),
+            self.default_options.request_model(),
             None,
             false,
         );
-        swiftide_core::telemetry::request(span, async {
+        let call = async {
             if self.is_responses_api_enabled() {
                 return self.prompt_via_responses_api(prompt).await;
             }
@@ -91,6 +92,7 @@ impl<
                 .create_byot(body)
                 .await
                 .map_err(openai_error_to_language_model_error)?;
+            #[cfg(feature = "otel")]
             super::record_response(&response);
 
             let message = response
@@ -115,8 +117,10 @@ impl<
             self.track_completion(model, usage.as_ref(), Some(&request), Some(&response));
 
             Ok(message)
-        })
-        .await
+        };
+        #[cfg(feature = "otel")]
+        let call = swiftide_otel::telemetry::request(span, call);
+        call.await
     }
 }
 

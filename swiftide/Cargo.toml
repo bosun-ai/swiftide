@@ -190,7 +190,7 @@ agents-contrib-file-tools = ["agents-contrib", "swiftide-agents-contrib/file-too
 ## Lazy initialization of caller-provided executors.
 agents-contrib-lazy-executor = ["agents-contrib", "swiftide-agents-contrib/lazy-executor"]
 ## OpenTelemetry GenAI subscriber layers
-otel = ["dep:swiftide-otel", "swiftide-integrations/otel", "swiftide-agents?/otel", "swiftide-query/otel"]
+otel = ["dep:swiftide-otel", "swiftide-indexing/otel", "swiftide-tasks?/otel", "swiftide-integrations/otel", "swiftide-agents?/otel", "swiftide-query/otel"]
 ## Deprecated Langfuse integration. Use the otel feature.
 langfuse = [
   "swiftide-integrations/langfuse",

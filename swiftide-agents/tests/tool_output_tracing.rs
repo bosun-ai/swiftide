@@ -52,6 +52,45 @@ where
     }
 }
 
+#[derive(Clone, Default)]
+struct Invocations {
+    closed: Arc<Mutex<Vec<&'static str>>>,
+    reasons: Arc<Mutex<Vec<String>>>,
+}
+
+impl<S: tracing::Subscriber + for<'a> LookupSpan<'a>> tracing_subscriber::Layer<S> for Invocations {
+    fn on_record(
+        &self,
+        id: &tracing::span::Id,
+        values: &tracing::span::Record<'_>,
+        ctx: Context<'_, S>,
+    ) {
+        if ctx
+            .span(id)
+            .is_some_and(|span| span.name() == "invoke_agent")
+        {
+            struct StopReason<'a>(&'a Mutex<Vec<String>>);
+            impl Visit for StopReason<'_> {
+                fn record_debug(&mut self, _: &Field, _: &dyn std::fmt::Debug) {}
+                fn record_str(&mut self, field: &Field, value: &str) {
+                    if field.name() == "swiftide.stop_reason" {
+                        self.0.lock().unwrap().push(value.to_owned());
+                    }
+                }
+            }
+            values.record(&mut StopReason(&self.reasons));
+        }
+    }
+
+    fn on_close(&self, id: tracing::span::Id, ctx: Context<'_, S>) {
+        if let Some(span) = ctx.span(&id)
+            && span.metadata().target() == "swiftide::gen_ai"
+        {
+            self.closed.lock().unwrap().push(span.name());
+        }
+    }
+}
+
 fn agent_calling(
     mock_tool: MockTool,
     after_tool: Option<fn(&mut Result<ToolOutput, ToolError>)>,
@@ -78,8 +117,13 @@ fn agent_calling(
 #[tokio::test]
 async fn traces_tool_output_as_it_ends_up_in_history() {
     let traced = TracedToolOutputs::default();
-    tracing::subscriber::set_global_default(tracing_subscriber::registry().with(traced.clone()))
-        .unwrap();
+    let invocations = Invocations::default();
+    tracing::subscriber::set_global_default(
+        tracing_subscriber::registry()
+            .with(traced.clone())
+            .with(invocations.clone()),
+    )
+    .unwrap();
 
     // An AfterTool hook truncates the output; only the truncated output is traced
     let mock_tool = MockTool::default();
@@ -137,5 +181,24 @@ async fn traces_tool_output_as_it_ends_up_in_history() {
         );
     } else {
         assert!(traced.take().is_empty());
+    }
+
+    // Keep the agent alive while approval is pending. No parent span may
+    // retain the wait for human feedback as part of the tool duration.
+    invocations.closed.lock().unwrap().clear();
+    invocations.reasons.lock().unwrap().clear();
+    let tool = MockTool::default();
+    tool.expect_invoke_ok("charged".into(), None);
+    let mut agent = agent_calling(
+        tool,
+        Some(|output| *output = Ok(ToolOutput::feedback_required(None))),
+    );
+    agent.query_once("Hello").await.unwrap();
+    let closed = invocations.closed.lock().unwrap();
+    if cfg!(feature = "otel") {
+        assert_eq!(*closed, ["tool", "step", "invoke_agent"]);
+        assert_eq!(*invocations.reasons.lock().unwrap(), ["feedback_required"]);
+    } else {
+        assert!(closed.is_empty());
     }
 }

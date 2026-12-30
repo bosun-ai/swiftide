@@ -7,6 +7,9 @@ pub fn gen_ai(metadata: &tracing::Metadata<'_>) -> bool {
     metadata.is_span() && metadata.target() == "swiftide::gen_ai"
 }
 
+#[doc(hidden)]
+pub mod telemetry;
+
 mod metrics;
 pub use metrics::GenAiMetrics;
 
@@ -18,7 +21,7 @@ pub use events::{Content, GenAiEvents, details, retrieval_details, tool_details}
 pub fn finish_reasons(mut reasons: impl Iterator<Item = &'static str>) {
     use tracing_opentelemetry::OpenTelemetrySpanExt as _;
     let Some(first) = reasons.next() else { return };
-    let span = tracing::Span::current();
+    let span = telemetry::current_model();
     if span.is_disabled() {
         return;
     }

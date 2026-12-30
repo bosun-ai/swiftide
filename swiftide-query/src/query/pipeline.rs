@@ -110,6 +110,9 @@ where
         let new_stream = stream
             .map_ok(move |query| {
                 let transformer = Arc::clone(&transformer);
+                #[cfg(not(feature = "otel"))]
+                let span = tracing::info_span!("then_transform_query");
+                #[cfg(feature = "otel")]
                 let span = tracing::info_span!(target:"swiftide::gen_ai","transform_query");
 
                 tokio::spawn(
@@ -164,17 +167,39 @@ impl<'stream: 'static, STRATEGY: SearchStrategy + 'stream>
             .map_ok(move |query| {
                 let search_strategy = strategy_for_stream.clone();
                 let retriever = Arc::clone(&retriever);
-                let span = tracing::info_span!(target:"swiftide::gen_ai","retrieval",gen_ai.operation.name="retrieval",swiftide.documents=tracing::field::Empty,otel.status_code=tracing::field::Empty,error.type=tracing::field::Empty);
+                #[cfg(not(feature = "otel"))]
+                let span = tracing::info_span!("then_retrieve");
+                #[cfg(feature = "otel")]
+                let span = tracing::info_span!(
+                    target: "swiftide::gen_ai", "retrieval",
+                    gen_ai.operation.name = "retrieval",
+                    swiftide.documents = tracing::field::Empty,
+                    otel.status_code = tracing::field::Empty,
+                    error.type = tracing::field::Empty
+                );
                 let evaluator_for_stream = evaluator_for_stream.clone();
 
                 tokio::spawn(
                     async move {
-                        let result = retriever.retrieve(&search_strategy, query).await.inspect_err(|_| {
-                            tracing::Span::current().record("otel.status_code","ERROR").record("error.type","retrieval_error");
-                        })?;
-                        #[cfg(feature="otel")]
-                        swiftide_otel::retrieval_details(result.current(),||result.documents().iter().map(swiftide_core::document::Document::content));
-                        tracing::Span::current().record("swiftide.documents",i64::try_from(result.documents().len()).ok());
+                        let result = retriever.retrieve(&search_strategy, query).await;
+                        #[cfg(feature = "otel")]
+                        let result = result.inspect_err(|_| {
+                            tracing::Span::current()
+                                .record("otel.status_code", "ERROR")
+                                .record("error.type", "retrieval_error");
+                        });
+                        let result = result?;
+                        #[cfg(feature = "otel")]
+                        {
+                            let documents = result.documents();
+                            swiftide_otel::retrieval_details(result.current(), || {
+                                documents
+                                    .iter()
+                                    .map(swiftide_core::document::Document::content)
+                            });
+                            tracing::Span::current()
+                                .record("swiftide.documents", i64::try_from(documents.len()).ok());
+                        }
 
                         tracing::debug!(
                             num_documents = result.documents().len(),
@@ -229,6 +254,9 @@ impl<'stream: 'static, STRATEGY: SearchStrategy> Pipeline<'stream, STRATEGY, sta
         let new_stream = stream
             .map_ok(move |query| {
                 let transformer = Arc::clone(&transformer);
+                #[cfg(not(feature = "otel"))]
+                let span = tracing::info_span!("then_transform_response");
+                #[cfg(feature = "otel")]
                 let span = tracing::info_span!(target:"swiftide::gen_ai","transform_response");
                 tokio::spawn(
                     async move {
@@ -277,6 +305,9 @@ impl<'stream: 'static, STRATEGY: SearchStrategy> Pipeline<'stream, STRATEGY, sta
         let new_stream = stream
             .map_ok(move |query: Query<states::Retrieved>| {
                 let answerer = Arc::clone(&answerer);
+                #[cfg(not(feature = "otel"))]
+                let span = tracing::info_span!("then_answer");
+                #[cfg(feature = "otel")]
                 let span = tracing::info_span!(target:"swiftide::gen_ai","answer");
                 let evaluator_for_stream = evaluator_for_stream.clone();
 
@@ -315,7 +346,14 @@ impl<STRATEGY: SearchStrategy> Pipeline<'_, STRATEGY, states::Answered> {
     /// # Errors
     ///
     /// Errors if any of the transformations failed or no response was found
-    #[tracing::instrument(target = "swiftide::gen_ai", skip_all, name = "query_pipeline.query")]
+    #[cfg_attr(
+        feature = "otel",
+        tracing::instrument(target = "swiftide::gen_ai", skip_all, name = "query_pipeline.query")
+    )]
+    #[cfg_attr(
+        not(feature = "otel"),
+        tracing::instrument(skip_all, name = "query_pipeline.query")
+    )]
     pub async fn query(
         mut self,
         query: impl Into<Query<states::Pending>>,
@@ -347,10 +385,17 @@ impl<STRATEGY: SearchStrategy> Pipeline<'_, STRATEGY, states::Answered> {
     /// # Errors
     ///
     /// Errors if any of the transformations failed or no response was found
-    #[tracing::instrument(
-        target = "swiftide::gen_ai",
-        skip_all,
-        name = "query_pipeline.query_mut"
+    #[cfg_attr(
+        feature = "otel",
+        tracing::instrument(
+            target = "swiftide::gen_ai",
+            skip_all,
+            name = "query_pipeline.query_mut"
+        )
+    )]
+    #[cfg_attr(
+        not(feature = "otel"),
+        tracing::instrument(skip_all, name = "query_pipeline.query_mut")
     )]
     pub async fn query_mut(
         &mut self,
@@ -389,10 +434,17 @@ impl<STRATEGY: SearchStrategy> Pipeline<'_, STRATEGY, states::Answered> {
     ///
     /// Errors if any of the transformations failed, no response was found, or the stream was
     /// closed.
-    #[tracing::instrument(
-        target = "swiftide::gen_ai",
-        skip_all,
-        name = "query_pipeline.query_all"
+    #[cfg_attr(
+        feature = "otel",
+        tracing::instrument(
+            target = "swiftide::gen_ai",
+            skip_all,
+            name = "query_pipeline.query_all"
+        )
+    )]
+    #[cfg_attr(
+        not(feature = "otel"),
+        tracing::instrument(skip_all, name = "query_pipeline.query_all")
     )]
     pub async fn query_all(
         self,
