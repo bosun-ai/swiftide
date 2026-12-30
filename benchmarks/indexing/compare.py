@@ -50,20 +50,20 @@ def display(metric, value):
     return f"{value:,}" + ("" if metric == "allocations" else " B")
 
 
-def highlights(changes, source):
+def highlights(warnings, savings, source):
     print("## Indexing performance\n")
     print(f"Heap vs reviewed Git budgets. {source}\n")
-    if not changes:
+    if not warnings and not savings:
         print("No changes beyond the advisory thresholds.\n")
         return
     print("| Workload | Metric | Reference | Current | Change |")
     print("|---|---|---:|---:|---:|")
-    # Keep every warning visible, then show the largest savings.
-    for index, (saving, _, _, row) in enumerate(sorted(changes)):
-        if saving and index >= 8:
-            break
+    # Reserve room for each direction when many timings move together.
+    red = min(len(warnings), max(4, 8 - len(savings)))
+    for _, _, row in sorted(warnings)[:red] + sorted(savings)[:8 - red]:
         print(row)
-    print("\n🟢 Lower is better · 🔴 Above the advisory limit\n")
+    print(f"\n🟢 Improvements **{len(savings)}** · 🔴 Above the advisory limit **{len(warnings)}**"
+          " · Expand for all results.\n")
 
 
 def report(root, heap, budgets, timings, environment, source="Timing vs five compatible master runs."):
@@ -71,7 +71,9 @@ def report(root, heap, budgets, timings, environment, source="Timing vs five com
         raise ValueError("Heap scenarios differ from the reviewed set")
     rows = []
     regressions = []
-    changes = []
+    warnings = []
+    savings = []
+    timing_shifts = 0
     details = []
     for name in sorted(set(heap) | {"index_parallel"}):
         folder = root / name / "run" / "new"
@@ -97,7 +99,10 @@ def report(root, heap, budgets, timings, environment, source="Timing vs five com
                 magnitude = abs(value / reference - 1) if reference else math.inf
                 row = (f"| `{name}` | {LABELS[metric]} | {display(metric, reference)} | "
                        f"{display(metric, value)} | {color} **{delta.removesuffix(' ⚠')}** |")
-                changes.append((not exceeded, not name.startswith("index_"), -magnitude, row))
+                if metric == "time":
+                    timing_shifts += 1
+                group = warnings if exceeded else savings
+                group.append((not name.startswith("index_"), -magnitude, row))
             rows.append(dict(name=key, unit=UNITS[metric], value=value, extra=environment))
             if metric == "time":
                 cells.append(f"{ns / 1000:,.2f} ({delta})")
@@ -112,7 +117,9 @@ def report(root, heap, budgets, timings, environment, source="Timing vs five com
                 cells.append(f"{value:,} ({delta})")
         cells.append(f"{heap[name]['bytes'] / size:.2f}" if name in heap else "—")
         details.append("| " + " | ".join(cells) + " |")
-    highlights(changes, source)
+    if timings and timing_shifts > len(details) / 2:
+        source += f" Most timings moved by over {LIMITS['time']}%. Check runner variance before drawing conclusions."
+    highlights(warnings, savings, source)
     print("<details><summary>All timings and heap measurements</summary>\n")
     print("⚠ Above the advisory limit. **new** means no compatible timing reference.\n")
     print("| Workload | Median µs | Throughput | Allocations | Total B | Peak B | B/input unit |")
