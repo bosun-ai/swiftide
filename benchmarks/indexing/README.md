@@ -158,3 +158,12 @@ after reading the first sixteenth of the input. The maximum excludes startup
 and the final drain. Sampling can miss transient spikes. Linux peak RSS covers
 the whole process including final cache writes and allocator reuse. Download
 the indexing artifact for CSVs including the final sample after completion.
+
+Run `python3 benchmarks/indexing/soak.py --check` with the six CSVs in
+`target/soak` to reproduce the CI decision. The check runs after artifact
+upload so failures still have a report. It compares the maximum sampled
+live heap at 10× input against the smaller run. The pipeline allows an
+extra 512 KiB for scheduling and batch occupancy (local change about 80 KiB).
+Filtered errors allow 32 KiB (local change under 1 KiB). The old behavior
+added about 75 MiB and 119 KiB respectively. RSS, timing and cache growth
+remain advisory. The cache keeps IDs until all children finish successfully.
