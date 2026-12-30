@@ -29,7 +29,10 @@ master medians for that workload, OS, architecture, toolchain and CI settings.
 While that history builds, PRs can reuse an existing indexing artifact from
 the exact base SHA with matching settings. Pass its `indexing.json` to `--base`
 to reproduce this comparison. With neither reference, timing shows **new**.
-The comment highlights decreases and increases beyond each metric’s threshold.
+
+The comment highlights increases and decreases only when they exceed both
+limits below. The **Min Δ µs** column shows the smallest time difference a
+change must exceed for that workload, including the allowance for variability.
 The eight highlights reserve space for warnings and savings, prioritizing
 full pipelines. If most timings shift beyond the threshold, check runner
 variance before attributing the difference to the PR.
@@ -37,8 +40,7 @@ Expand the table for all measurements, including smaller changes.
 
 ![Example report from a prompt optimization](report.png)
 
-Keep the group
-version in the workflow and comparison script in sync when changing fixture
+Keep the group version in the workflow and comparison script in sync when changing fixture
 semantics. The old loader and README measurements skipped the async work and
 are excluded from the new series.
 
@@ -113,8 +115,31 @@ check variance and explain why each changed value is justified. Copy the
 reviewed values into `baselines.json` and include the diff for review. CI never
 updates budgets.
 
-The report flags increases above 2% in allocation count, 3% in allocated bytes,
-5% in peak and 15% in time. Use `--enforce` locally to test the limits.
+| Metric | Relative limit | Absolute limit per workload |
+|---|---:|---:|
+| Median time | 15% | 50 µs |
+| Allocations | 2% | 8 allocations |
+| Total allocated | 3% | 4 KiB |
+| Peak heap | 5% | 1 KiB |
+
+These are initial review thresholds. A zero heap budget always flags new
+allocations. The percentages in the full table use the original reference even
+when a change falls below a limit. Green heap rows show room below a reviewed
+budget, which can include savings already present on master.
+
+For timings, use the largest of the relative limit, the absolute limit and
+three times the median absolute deviation (MAD) of the five compatible master
+medians. MAD is the median distance from the median. It reduces the influence
+of a single unusual run. For example, 800, 900, 1,000, 1,100 and 9,000 µs give
+a median of 1,000 µs and a MAD of 100 µs. A change must exceed 300 µs to be
+highlighted. Use this estimate to decide which changes to investigate.
+
+With only a matching base artifact, `load_large` and `load_many` use a
+provisional 1 ms absolute limit. The same source took 0.72 and 1.48 ms
+to load 100 files on two CI runners. Once five master runs are available,
+the same rule as for other timings applies, even if MAD is zero.
+
+Use `--enforce` locally to test the limits.
 CI fails on broken measurements only. After ten master runs and repeated
 unchanged runs, calibrate each metric before enabling gates in a separate PR.
 Confirm timing regressions with a second run and keep noisy cases advisory.
