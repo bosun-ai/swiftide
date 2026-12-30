@@ -13,7 +13,7 @@ use tokio::{
 use tracing::Instrument;
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     pin::Pin,
     sync::{Arc, Mutex as StdMutex},
     time::Duration,
@@ -195,6 +195,26 @@ impl PassedCacheIds {
             .insert((cache_key, id));
     }
 
+    /// Reuse the registry after draining the stream. A sibling may still need a
+    /// shared registry, so only take ownership when this pipeline owns it alone.
+    fn finish(mut root: Arc<Self>) -> HashSet<(usize, Uuid)> {
+        if let Some(registry) = Arc::get_mut(&mut root)
+            && registry
+                .linked
+                .get_mut()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_empty()
+        {
+            return std::mem::take(
+                registry
+                    .own
+                    .get_mut()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            );
+        }
+        Self::collect(&root)
+    }
+
     /// All `(cache registration, source id)` pairs recorded in this registry
     /// or in any registry linked into it by [`Pipeline::merge`].
     fn collect(root: &Arc<PassedCacheIds>) -> HashSet<(usize, Uuid)> {
@@ -342,6 +362,9 @@ impl<T: Chunk> Pipeline<T> {
     ///
     /// Nodes are only marked in the cache once they have made it through the whole pipeline, so
     /// a node that fails partway is retried on the next run instead of being skipped.
+    /// This retains IDs for distinct sources until the run finishes. For continuous ingestion,
+    /// run finite groups of sources separately if each group can commit independently. Keep
+    /// all children of a source in the same group.
     ///
     /// # Arguments
     ///
@@ -1044,34 +1067,23 @@ impl<T: Chunk> Pipeline<T> {
             // actually passed. Marking every cache combined by `merge` would
             // let one branch skip a node another branch processed when the
             // `split_by` predicate changes between runs.
-            let passed = PassedCacheIds::collect(&self.passed_cache_ids);
-
-            let to_mark: Vec<(DynNodeCacheSet, Uuid)> = completed_ids
+            drop(self.stream);
+            let passed = PassedCacheIds::finish(self.passed_cache_ids);
+            let caches: HashMap<_, _> = self
+                .node_caches
                 .into_iter()
-                .filter(|id| !FailedIds::contains(id, &self.failed_ids))
-                .flat_map(|id| {
-                    let passed = &passed;
-                    self.node_caches
-                        .iter()
-                        .cloned()
-                        .filter_map(move |mark_cached| {
-                            let cache_key = Arc::as_ptr(&mark_cached).cast::<()>() as usize;
-                            passed
-                                .contains(&(cache_key, id))
-                                .then_some((mark_cached, id))
-                        })
-                })
+                .map(|cache| (Arc::as_ptr(&cache).cast::<()>() as usize, cache))
                 .collect();
 
-            // Bound the marking work to the pipeline's concurrency so a large
-            // corpus does not issue one serial round-trip per source id.
-            let mark_futures: Vec<Pin<Box<dyn Future<Output = ()> + Send>>> = to_mark
-                .into_iter()
-                .map(|(mark_cached, id)| mark_cached(id))
-                .collect();
-            futures_util::stream::iter(mark_futures)
+            // Construct a write only when a concurrency slot is available.
+            let writes = passed.into_iter().filter_map(move |(key, id)| {
+                let cache = caches.get(&key)?;
+                (completed_ids.contains(&id) && !FailedIds::contains(&id, &self.failed_ids))
+                    .then(|| cache(id))
+            });
+            futures_util::stream::iter(writes)
                 .buffer_unordered(self.concurrency)
-                .collect::<Vec<()>>()
+                .for_each(|()| std::future::ready(()))
                 .await;
         }
 
@@ -1148,6 +1160,16 @@ mod tests {
                 .await
                 .unwrap();
         }
+    }
+
+    #[test]
+    fn finishing_one_branch_preserves_cache_passes_for_its_sibling() {
+        let passes = Arc::new(PassedCacheIds::default());
+        let id = Uuid::new_v4();
+        passes.record(1, id);
+        let expected = HashSet::from([(1, id)]);
+        assert_eq!(PassedCacheIds::finish(passes.clone()), expected);
+        assert_eq!(PassedCacheIds::finish(passes), expected);
     }
 
     /// Tests a simple run of the indexing pipeline.
