@@ -19,3 +19,16 @@ impl InvocationUsage {
         }
     }
 }
+
+pub(super) fn stop_reason(reason: &super::StopReason) -> &'static str {
+    use super::StopReason;
+    match reason {
+        StopReason::RequestedByTool(..) => "tool",
+        StopReason::AgentFailed(_) => "failed",
+        StopReason::ToolCallsOverLimit(_) => "tool_limit",
+        StopReason::FeedbackRequired { .. } => "feedback_required",
+        StopReason::Error => "error",
+        StopReason::NoNewMessages => "no_messages",
+        StopReason::Other(_) => "other",
+    }
+}

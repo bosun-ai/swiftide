@@ -171,7 +171,13 @@ impl Judge {
             ("answer_recall", scores.answer_recall.0),
             ("context_recall", scores.context_recall.0),
         ] {
-            tracing::event!(name:"gen_ai.evaluation.result",target:"swiftide::events",tracing::Level::INFO,gen_ai.evaluation.name=name,gen_ai.evaluation.score.value=score);
+            tracing::event!(
+                name: "gen_ai.evaluation.result",
+                target: "swiftide::events",
+                tracing::Level::INFO,
+                gen_ai.evaluation.name = name,
+                gen_ai.evaluation.score.value = score
+            );
         }
         Ok(scores)
     }

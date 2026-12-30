@@ -18,6 +18,8 @@ mod embed;
 mod provider_error;
 mod responses_api;
 mod simple_prompt;
+#[cfg(feature = "otel")]
+pub(crate) mod stream_output;
 mod structured_prompt;
 mod tool_schema;
 

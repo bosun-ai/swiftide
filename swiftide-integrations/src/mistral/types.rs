@@ -73,20 +73,21 @@ impl DeltaData {
     pub(super) fn apply(self, state: &mut ChatCompletionResponse) -> Option<Vec<ReasoningItem>> {
         #[cfg(feature = "otel")]
         if self.content.text.as_ref().is_some_and(|s| !s.is_empty())
-            || self
-                .content
-                .reasoning
-                .as_ref()
-                .is_some_and(|items| !items.is_empty())
+            || self.content.reasoning.iter().flatten().any(|item| {
+                item.content
+                    .iter()
+                    .flatten()
+                    .chain(&item.summary)
+                    .any(|s| !s.is_empty())
+                    || item
+                        .encrypted_content
+                        .as_ref()
+                        .is_some_and(|s| !s.is_empty())
+            })
             || self
                 .tool_calls
-                .iter()
-                .flatten()
-                .filter_map(|call| call.function.as_ref())
-                .any(|f| {
-                    f.name.as_ref().is_some_and(|s| !s.is_empty())
-                        || f.arguments.as_ref().is_some_and(|s| !s.is_empty())
-                })
+                .as_deref()
+                .is_some_and(crate::openai::stream_output::has_tool_delta)
         {
             swiftide_otel::telemetry::received_chunk();
         }

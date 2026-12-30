@@ -446,12 +446,12 @@ impl ResponsesStreamState {
             return Ok(None);
         }
 
+        #[cfg(feature = "otel")]
+        if crate::openai::stream_output::has_output(&event) {
+            swiftide_otel::telemetry::received_chunk();
+        }
         let maybe_item = match event {
             ResponseStreamEvent::ResponseOutputTextDelta(delta) => {
-                #[cfg(feature = "otel")]
-                if !delta.delta.is_empty() {
-                    swiftide_otel::telemetry::received_chunk();
-                }
                 self.response
                     .append_message_delta(Some(delta.delta.as_str()));
                 Some(self.emit(stream_full, false))
@@ -459,10 +459,6 @@ impl ResponsesStreamState {
             ResponseStreamEvent::ResponseContentPartAdded(part) => match &part.part {
                 OutputContent::OutputText(text) => {
                     self.response.append_message_delta(Some(text.text.as_str()));
-                    #[cfg(feature = "otel")]
-                    if !text.text.is_empty() {
-                        swiftide_otel::telemetry::received_chunk();
-                    }
                     Some(self.emit(stream_full, false))
                 }
                 _ => None,
@@ -470,10 +466,6 @@ impl ResponsesStreamState {
             ResponseStreamEvent::ResponseOutputItemAdded(event) => match event.item {
                 OutputItem::FunctionCall(function_call) => {
                     let index = event.output_index as usize;
-                    #[cfg(feature = "otel")]
-                    if !function_call.name.is_empty() || !function_call.arguments.is_empty() {
-                        swiftide_otel::telemetry::received_chunk();
-                    }
                     let id = function_call_identifier(&function_call);
                     let arguments = (!function_call.arguments.is_empty())
                         .then_some(function_call.arguments.as_str());
@@ -508,10 +500,6 @@ impl ResponsesStreamState {
                 }
             }
             ResponseStreamEvent::ResponseFunctionCallArgumentsDelta(delta) => {
-                #[cfg(feature = "otel")]
-                if !delta.delta.is_empty() {
-                    swiftide_otel::telemetry::received_chunk();
-                }
                 let index = delta.output_index as usize;
                 self.response
                     .append_tool_call_delta(index, None, None, Some(delta.delta.as_str()));
@@ -1898,11 +1886,10 @@ mod tests {
         }))
         .unwrap();
 
-        let chunk = expect_emit(
-            &mut state,
-            ResponseStreamEvent::ResponseOutputItemAdded(item_added),
-            true,
-        );
+        let event = ResponseStreamEvent::ResponseOutputItemAdded(item_added);
+        #[cfg(feature = "otel")]
+        assert!(crate::openai::stream_output::has_output(&event));
+        let chunk = expect_emit(&mut state, event, true);
 
         assert_eq!(chunk.response.message(), Some("Hello\nWorld"));
     }
