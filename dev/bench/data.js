@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798651309209,
+  "lastUpdate": 1798651570219,
   "repoUrl": "https://github.com/bosun-ai/swiftide",
   "entries": {
     "Rust Benchmark": [
@@ -41663,6 +41663,108 @@ window.BENCHMARK_DATA = {
             "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
             "value": 2098010,
             "range": "± 19573",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "timonv@gmail.com",
+            "name": "Timon Vonk",
+            "username": "timonv"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "aa57bb3b5f892deec60c7f6b1f2e604e21ecc8dc",
+          "message": "perf(indexing): report timing and heap changes on indexing pull requests (#1299)\n\n## Why\n\nThe loader and local embedding benchmarks created futures without\npolling them. The last 20 published runs measured the README pipeline at\n0 ns. Reviewers also had no way to see heap regressions before merging.\n\n## What changes\n\n- Add 39 offline timing cases and 38 heap cases covering loading, node\nidentity and fan-out, cache hits and misses, branching, batching,\nfiltering, storage, common code and text transformers, COBOL symbols and\nOracle Forms XML. Composite cases exercise repository indexing,\ndocumentation and graph-style fan-out.\n- Update a single advisory comment on relevant same-repository PRs.\nForks and Dependabot get the read-only Actions summary. Compare heap\nmeasurements to checked-in budgets and timing to five compatible master\nruns once available.\n- Publish fresh series to the existing Pages dashboard. Fix the old\nasync benchmarks and keep real FastEmbed runs opt-in.\n\nNo changes to published APIs or production behavior. See [the benchmark\nguide](benchmarks/indexing/README.md) for reproduction and profiling.\n\n## Comment preview\n\nThe summary shows reference values, current measurements and signed\nchanges. Green marks improvements and red marks increases over the\nproposed limits. When five compatible master runs are unavailable, CI\ncan reuse an existing compatible timing artifact for the exact PR base\nSHA. This example uses the CI results from #1301.\n\n![Indexing comparison rendered from the prompt\nPR](https://raw.githubusercontent.com/bosun-ai/swiftide/fcc3f8e87d98123ee3c92b87296adf5b75cfa955/benchmarks/indexing/report.png)\n\n## Verification\n\nThe compression case now checks that the model response replaced the\nseed outline. Ran the release workload tests, 60 indexing tests, seven\ncomparison tests, formatting, targeted Clippy and workflow linting.\nRepeated each heap case five times. Injected timing and allocation\nregressions to verify that advisory mode reports both and local\nenforcement fails.\n\n## Follow-up optimization plan\n\nThese are local observations from synthetic inputs. Each follow-up\nshould compare a focused case and its composite pipeline on the same\nmachine.\n\n1. Reuse compiled tree-sitter queries per language. The COBOL case took\nabout 556 ms for 32 small inputs. A separate probe measured under 0.5 ms\nfor 32 parses alone and hundreds of milliseconds compiling the same two\nqueries repeatedly. Keep cursors local and check symbol equivalence and\nconcurrent access.\n2. Precompile built-in Q&A templates. The repository case made 22,110\nallocations, with repeated Tera parsing visible in the profile. Preserve\ncustom templates and verify rendered prompt snapshots.\n3. Build combined embedding text directly into a reserved string.\nCompare flat embedding keys plus per-node counts against single-item\ninline storage for dense and sparse batches. Check empty, one-key and\nmany-key inputs and exact vector association. For 32 one-key nodes, the\nlocal x86_64 layout estimate was 1,536 bytes for nested vectors, 1,280\nfor one inline key with either TinyVec or SmallVec, and 1,024 for flat\nkeys and counts. These figures exclude allocator overhead and string\ncontents.\n4. Reduce repeated node ID work on cache misses. Three allocation sites\neach requested 266,002 bytes in the 256-node case. Preserve IDs and\nparent tracking across mutation and failed branches.\n5. Investigate line-break collection and sorting in text-splitter. Those\ntwo sites account for about 93% of the 32.45 MB allocated while chunking\n1 MiB. Check boundaries and Unicode before proposing an upstream change.\n\nKeep enforcement off until we have at least ten master runs and repeat\nmeasurements on unchanged code.\n\n<!-- This is an auto-generated comment: release notes by coderabbit.ai\n-->\n<!-- coderabbit-ai-generated:v1 -->\n\n## Summary by CodeRabbit\n\n* **New Features**\n* Added automated indexing performance benchmarks that measure timing,\nmemory usage, and allocation across loading, processing, and storage\nworkloads.\n* Pull requests can receive advisory performance reports, and benchmark\nresults are published for changes to the main branch.\n\n* **Improvements**\n* Updated existing benchmarks to use more reliable test data and verify\nexpected results.\n\n* **Documentation**\n* Added guidance for running benchmarks and interpreting performance\nreports.\n<!-- end of auto-generated comment: release notes by coderabbit.ai -->",
+          "timestamp": "2026-12-30T17:15:32Z",
+          "tree_id": "8580aa00c0e868b28b59ba8cd53a1eb33da45850",
+          "url": "https://github.com/bosun-ai/swiftide/commit/aa57bb3b5f892deec60c7f6b1f2e604e21ecc8dc"
+        },
+        "date": 1798651566897,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "load_files_1",
+            "value": 43208,
+            "range": "± 467",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "load_files_10",
+            "value": 123588,
+            "range": "± 425",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache_warm/redis",
+            "value": 1401436,
+            "range": "± 36197",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache_warm/redb",
+            "value": 382114,
+            "range": "± 6194",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/8",
+            "value": 1549,
+            "range": "± 1902",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/32",
+            "value": 5631,
+            "range": "± 6366",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/128",
+            "value": 21920,
+            "range": "± 21278",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/2",
+            "value": 4149431,
+            "range": "± 14149",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/2",
+            "value": 2078657,
+            "range": "± 4355",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/8",
+            "value": 16607782,
+            "range": "± 71701",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/8",
+            "value": 2087397,
+            "range": "± 2975",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/32",
+            "value": 66437298,
+            "range": "± 243147",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
+            "value": 2101302,
+            "range": "± 2034",
             "unit": "ns/iter"
           }
         ]
