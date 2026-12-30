@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798658743354,
+  "lastUpdate": 1798658758639,
   "repoUrl": "https://github.com/bosun-ai/swiftide",
   "entries": {
     "Rust Benchmark": [
@@ -41969,6 +41969,108 @@ window.BENCHMARK_DATA = {
             "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
             "value": 2121004,
             "range": "± 15371",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "timonv@gmail.com",
+            "name": "Timon Vonk",
+            "username": "timonv"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "53caf342d21a9be6e3907a90b4dbc48d27df1d0a",
+          "message": "perf(core): compute node IDs without copying the path and chunk (#1303)\n\nFeed the existing UUID v3 inputs incrementally using the same md-5\nimplementation already in the lockfile. Recompute on demand to respect\nedits to public fields. Existing IDs and cache keys stay valid. The\nbenchmark reporter in #1299 now accepts zero heap measurements while\nstill rejecting zero duration.\n\n## Interpreting the [CI\nreport](https://github.com/bosun-ai/swiftide/pull/1303#issuecomment-8228013732)\n\n**Recommend merging for memory use and cache compatibility.** The ID\nworkload eliminated all 32 allocations. Cache misses allocated 378,505 B\ninstead of 1,442,513 B (−74%). The 30 compatibility cases matched\nexisting UUIDs. ID time was 51.2 → 49.7 µs in the paired check.\nCache-miss wall time varied (+13% locally, −9% in CI), so the\nrecommendation rests on memory savings.\n\nCI reported an extra 821 µs for 100 files and 36 µs for single-item\nembedding. The loader only requests IDs in disabled debug tracing and\nthe embedding case does not request IDs. Paired wall times changed +32%\nand −1.7% respectively. A separate eight-pair process CPU check\nincluding setup found −1.7% and −2.0%. The [identical source before\nsquash](https://github.com/bosun-ai/swiftide/actions/runs/52798519882)\nloaded 100 files in 1.48 ms versus 0.72 ms on master and 1.54 ms here.\nThe timing warning is inconclusive.\n\nI compared a2c64f80 with master at aa57bb3 in eight pairs of release\nruns on one CPU, alternating which revision ran first. Local times are\nmedians of warmed run medians using the same offline fixtures. CI\ntimings use a single base run while history builds. Heap percentages in\nthe bot comment use Git budgets, so the comparisons here use the\n[measured master\nresults](https://github.com/bosun-ai/swiftide/actions/runs/52800339182).\n\n## Original measurements\n\n| Workload | Allocations before → after | Total bytes before → after |\n|---|---:|---:|\n| node_id | 32 → 0 | 33,216 → 0 |\n| cache_hits | 817 → 561 | 299,137 → 33,135 |\n| cache_misses | 3,913 → 2,889 | 1,442,719 → 378,711 |\n| pipeline | 11,043 → 9,043 | 3,761,355 → 1,713,355 |\n\nPeak heap for node_id dropped from 1,038 bytes to zero. Other peaks\nstayed flat. No speed claim. ID timing was similar (59/56 → 60/55 µs)\nand cache misses were slower on this host (2.29/2.60 → 4.10/5.97 ms).\n\nA follow-up with fixed work showed similar CPU cost for cache misses.\nMedian user + system CPU per iteration was 2.041 → 2.037 ms for\ncache_misses and 54.81 → 52.57 µs for node_id. I used wait4 over four\nprocesses per revision with a single-thread runtime and one benchmark\nFixture per process, calling fixture.run(fixture.inputs()) 80 and 2,000\ntimes respectively.\n\nCompared release binaries from this branch and #1299 (53fb6448) on the\nsame shared Linux host. Criterion ran base, branch, branch, base with 15\nsamples per case. The host was busy, so the two median timings show\nrun-to-run variance. Heap numbers are separate fresh-process dhat\nmeasurements.\n\n## Verification\n\n111 core and 60 indexing release tests, focused Clippy including tests,\nand six Python reporter tests passed. The new compatibility test\ncompares 30 combinations of path and content against Uuid::new_v3,\nincluding non-UTF-8 paths, binary content and repeated mutation.\n\n```sh\ncargo bench --locked -p indexing-benchmarks --bench indexing --  'node_id|cache_hits|cache_misses|pipeline' --warm-up-time 0.4 --measurement-time 1 --sample-size 15 --noplot\n```\n\nThe benchmark suite from #1299 is available on master. This PR is\nindependent of the other optimizations.",
+          "timestamp": "2026-12-30T20:15:53+01:00",
+          "tree_id": "4bdcd38a0cb35f62626bb6318592a2de2c82ee7a",
+          "url": "https://github.com/bosun-ai/swiftide/commit/53caf342d21a9be6e3907a90b4dbc48d27df1d0a"
+        },
+        "date": 1798658755986,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "load_files_1",
+            "value": 38569,
+            "range": "± 271",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "load_files_10",
+            "value": 110238,
+            "range": "± 1220",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache_warm/redis",
+            "value": 1101683,
+            "range": "± 55370",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache_warm/redb",
+            "value": 309122,
+            "range": "± 5364",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/8",
+            "value": 1536,
+            "range": "± 2025",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/32",
+            "value": 5708,
+            "range": "± 5520",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/128",
+            "value": 22270,
+            "range": "± 20497",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/2",
+            "value": 4154393,
+            "range": "± 14446",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/2",
+            "value": 2074898,
+            "range": "± 4976",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/8",
+            "value": 16592211,
+            "range": "± 61070",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/8",
+            "value": 2082460,
+            "range": "± 4603",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/32",
+            "value": 66328997,
+            "range": "± 191437",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
+            "value": 2095279,
+            "range": "± 1110",
             "unit": "ns/iter"
           }
         ]
