@@ -866,7 +866,11 @@ impl<T: Chunk> Pipeline<T> {
                 .linked
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push(other.failed_ids);
+                .push(other.failed_ids.clone());
+            // A sibling may add a cache even when this branch runs without one.
+            if self.failed_ids.tracking.load(Ordering::Relaxed) {
+                FailedIds::start_tracking(&other.failed_ids);
+            }
         }
 
         // Link the cache-pass registries so `run` sees which caches processed
@@ -1225,6 +1229,33 @@ mod tests {
         cache.expect_set_by_id().times(0);
         let stats = Pipeline::from_stream(vec![node])
             .merge(failed)
+            .filter_cached(cache)
+            .then_store_with(MemoryStorage::default())
+            .run()
+            .await
+            .unwrap();
+        assert_eq!(stats.nodes_stored, 1);
+    }
+
+    #[tokio::test]
+    async fn split_sibling_sees_failures_from_a_later_merge() {
+        let node = TextNode::from("shared source");
+        let (left, right) = Pipeline::from_stream(vec![node.clone()]).split_by(|_| true);
+        let failed = Pipeline::from_stream(vec![node])
+            .then(|_: TextNode| -> Result<TextNode> { anyhow::bail!("failed") })
+            .filter_errors();
+        right
+            .merge(failed)
+            .then_store_with(MemoryStorage::default())
+            .run()
+            .await
+            .unwrap();
+
+        let mut cache = MockNodeCache::new();
+        cache.expect_name().returning(|| "test_cache");
+        cache.expect_get().times(1).returning(|_| false);
+        cache.expect_set_by_id().times(0);
+        let stats = left
             .filter_cached(cache)
             .then_store_with(MemoryStorage::default())
             .run()
