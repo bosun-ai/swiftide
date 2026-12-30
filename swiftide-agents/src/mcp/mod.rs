@@ -1,9 +1,9 @@
 //! Use the Model Context Protocol (MCP) to call tools and load context from a server.
 //!
 //! Enable the `mcp` feature and import `swiftide::agents::mcp::McpClient` or
-//! `swiftide_agents::mcp::McpClient`. Choose a transport on the matching `rmcp` dependency.
-//! For example, use `transport-child-process` for stdio or
-//! `transport-streamable-http-client-reqwest` and `reqwest` for HTTPS.
+//! `swiftide_agents::mcp::McpClient`. Import transports and protocol types from the re-exported
+//! [`rmcp`] crate. The `mcp` feature includes child process stdio. Enable `mcp-http`
+//! for Streamable HTTP with TLS. Both features work without a direct SDK dependency.
 //!
 //! Existing agents may keep using the deprecated `tools::mcp::McpToolbox` API.
 //! When switching to [`McpClient`], use [`McpClient::connect`] instead of
@@ -17,7 +17,7 @@
 //! A child process inherits the environment unless you configure it otherwise.
 //!
 //! ```no_run
-//! use rmcp::transport::TokioChildProcess;
+//! use swiftide_agents::mcp::rmcp::transport::TokioChildProcess;
 //! use swiftide_agents::{Agent, mcp::McpClient};
 //! use swiftide_core::chat_completion::ChatCompletion;
 //! use tokio::process::Command;
@@ -49,10 +49,11 @@
 //!
 //! # Streamable HTTP
 //!
-//! Configure authentication on the transport. Pass a raw bearer token from your environment.
+//! Enable `mcp-http` on Swiftide. Configure authentication on the transport. Pass a raw bearer
+//! token from your environment.
 //!
 //! ```no_run
-//! use rmcp::transport::{
+//! use swiftide_agents::mcp::rmcp::transport::{
 //!     StreamableHttpClientTransport, streamable_http_client::StreamableHttpClientTransportConfig,
 //! };
 //! use swiftide_agents::mcp::McpClient;
@@ -74,6 +75,10 @@ mod resources;
 #[cfg(test)]
 mod tests;
 mod tools;
+
+/// The MCP SDK used by [`McpClient`], including transports, handlers and protocol types.
+#[doc(no_inline)]
+pub use rmcp;
 
 use anyhow::{Context as _, Result, ensure};
 use rmcp::{

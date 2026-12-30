@@ -3,7 +3,7 @@ use std::{env, process::Stdio, time::Duration};
 
 use anyhow::{Context as _, Result, bail};
 
-use rmcp::transport::{ConfigureCommandExt as _, TokioChildProcess};
+use swiftide::agents::mcp::rmcp::transport::{ConfigureCommandExt as _, TokioChildProcess};
 use swiftide::{agents::mcp::McpClient, traits::ToolBox};
 use tokio::{process::Command, time::timeout};
 

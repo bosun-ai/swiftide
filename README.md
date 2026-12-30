@@ -206,8 +206,9 @@ for examples, defaults, and the features to use when depending on the contrib cr
 ### Use Model Context Protocol (MCP) servers
 
 Enable Swiftide's `mcp` feature and import `swiftide::agents::mcp::McpClient`.
-Add `rmcp` 3.12 with the `client` feature and the transport your application uses.
-For local servers over stdio, enable `transport-child-process`.
+Swiftide re-exports its SDK as `swiftide::agents::mcp::rmcp`. Use it for protocol
+types, handlers and transports without adding a separate SDK dependency.
+The `mcp` feature includes `rmcp::transport::TokioChildProcess` for local servers over stdio.
 
 Try the [context example](https://github.com/bosun-ai/swiftide/blob/master/swiftide-agents/examples/mcp_context.rs) from the workspace
 root with Node.js 24+ and npm installed. It starts the Everything server with `npx`,
@@ -256,12 +257,12 @@ Use a remote toolbox to give an agent access to an indexed runbook collection in
 `/mcp?toolset=assistant` URL so it lists `loom_knowledge_search`. Set `LOOM_TOKEN`
 to a viewer token for the document namespace and use HTTPS for a remote deployment.
 
-Enable `reqwest` and `transport-streamable-http-client-reqwest` on `rmcp` alongside `client`.
+Enable Swiftide’s `mcp-http` feature. It includes `mcp` and adds Streamable HTTP with TLS.
 
 ```rust
 use std::env;
 
-use rmcp::transport::{
+use swiftide::agents::mcp::rmcp::transport::{
     StreamableHttpClientTransport, streamable_http_client::StreamableHttpClientTransportConfig,
 };
 use swiftide::agents::mcp::McpClient;

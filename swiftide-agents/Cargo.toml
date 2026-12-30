@@ -41,6 +41,7 @@ process-wrap = { version = "=9.0.3", default-features = false, features = ["job-
 rmcp = { workspace = true, optional = true, default-features = false, features = [
   "base64",
   "client",
+  "transport-child-process",
   "macros",
   "server",
 ] }
@@ -55,7 +56,7 @@ wiremock.workspace = true
 test-log.workspace = true
 temp-dir.workspace = true
 insta.workspace = true
-rmcp = { workspace = true, features = ["server", "transport-child-process", "transport-streamable-http-client-reqwest"] }
+rmcp = { workspace = true, features = ["transport-streamable-http-client-reqwest"] }
 tracing-subscriber.workspace = true
 
 [lints]
@@ -68,6 +69,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 mcp = ["dep:rmcp", "dep:url"]
+mcp-http = ["mcp", "rmcp/transport-streamable-http-client-reqwest", "rmcp/reqwest"]
 json-schema = ["swiftide-core/json-schema"]
 langfuse = []
 

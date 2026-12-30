@@ -4,7 +4,7 @@
 //! a request to OpenAI and incurs model usage costs.
 //! `cargo run -p swiftide-examples --example agents-mcp`
 use anyhow::Result;
-use rmcp::transport::{ConfigureCommandExt as _, TokioChildProcess};
+use swiftide::agents::mcp::rmcp::transport::{ConfigureCommandExt as _, TokioChildProcess};
 use swiftide::agents::{self, mcp::McpClient};
 
 #[tokio::main]

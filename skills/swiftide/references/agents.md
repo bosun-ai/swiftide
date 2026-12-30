@@ -437,7 +437,7 @@ return `ToolOutput::FeedbackRequired(..)` from a tool directly.
 
 ## MCP clients
 
-Import `swiftide::agents::mcp::McpClient` and `swiftide::traits::ToolBox`. Enable `mcp` and use `rmcp` 3.12 with `client` and `transport-child-process` for stdio.
+Import `swiftide::agents::mcp::McpClient` and `swiftide::traits::ToolBox`. Use `swiftide::agents::mcp::rmcp` for SDK types and transports. Enable `mcp` for stdio or `mcp-http` for Streamable HTTP with TLS.
 `examples/release-notes-agent/src/mcp.rs`:
 
 ```rust

@@ -49,7 +49,7 @@ impl<H: Service<RoleClient>> McpClient<H> {
     /// This direct operation does not require [`Self::with_resource_tools`].
     ///
     /// ```no_run
-    /// use rmcp::model::ResourceContents;
+    /// use swiftide_agents::mcp::rmcp::model::ResourceContents;
     /// use swiftide_agents::mcp::McpClient;
     ///
     /// # async fn example(client: &McpClient) -> anyhow::Result<()> {

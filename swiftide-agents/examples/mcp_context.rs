@@ -3,12 +3,12 @@
 use std::time::Duration;
 
 use anyhow::{Result, ensure};
-use rmcp::{
+use serde_json::json;
+use swiftide_agents::mcp::McpClient;
+use swiftide_agents::mcp::rmcp::{
     model::{ContentBlock, ResourceContents},
     transport::TokioChildProcess,
 };
-use serde_json::json;
-use swiftide_agents::mcp::McpClient;
 use tokio::process::Command;
 
 #[tokio::main]

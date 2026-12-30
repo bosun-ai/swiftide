@@ -26,7 +26,7 @@ impl<H: Service<RoleClient>> McpClient<H> {
     /// For example, add a trusted text-only prompt to an agent context.
     ///
     /// ```no_run
-    /// use rmcp::model::{ContentBlock, Role};
+    /// use swiftide_agents::mcp::rmcp::model::{ContentBlock, Role};
     /// use swiftide_agents::mcp::McpClient;
     /// use swiftide_core::{AgentContext, chat_completion::ChatMessage};
     ///
