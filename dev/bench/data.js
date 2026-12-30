@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798658527563,
+  "lastUpdate": 1798658574224,
   "repoUrl": "https://github.com/bosun-ai/swiftide",
   "entries": {
     "Rust Benchmark": [
@@ -41765,6 +41765,108 @@ window.BENCHMARK_DATA = {
             "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
             "value": 2101302,
             "range": "± 2034",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "timonv@gmail.com",
+            "name": "Timon Vonk",
+            "username": "timonv"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a3f1cc3cc12750fc19b2fcf188975a779d3ea659",
+          "message": "perf(indexing): account for absolute changes and timing variance in reports (#1306)\n\nA 295 µs increase in a 1 MiB file read showed up as a red +45.7% warning\non #1300. The report now shows absolute differences next to percentages\nand keeps smaller changes in the expanded table.\n\n## Review thresholds\n\nBoth increases and decreases must exceed the percentage and the absolute\nlimit. Zero heap budgets still flag the first allocation.\n\n| Metric | Relative | Absolute |\n|---|---:|---:|\n| Time | 15% | 50 µs |\n| Allocations | 2% | 8 |\n| Total allocated | 3% | 4 KiB |\n| Peak heap | 5% | 1 KiB |\n\nWith five compatible master runs, the time difference must also exceed\nthree times the median absolute deviation for that workload. The full\ntable shows the effective threshold. When only a matching base run\nexists, the two loaders use a provisional 1 ms minimum. Identical source\ntook [1.48\nms](https://github.com/bosun-ai/swiftide/actions/runs/52798519882) and\n[0.72 ms](https://github.com/bosun-ai/swiftide/actions/runs/52800339182)\nto load 100 files.\n\nCI stays advisory. The initial limits need another review as more master\nresults arrive. This keeps the existing benchmark inputs, heap budgets\nand Pages data format.\n\n## Verification\n\nReplayed the five PR artifacts against master aa57bb3. All five exported\nJSON files matched the originals byte for byte. Ten comparison tests\npassed, including outliers, threshold boundaries and local enforcement.\nOnly one compatible master run was available, so the five-run\ncalibration was tested with synthetic history.\n\n| Report | Previous warnings | New warnings |\n|---|---:|---:|\n| #1300 | 3 | 0 |\n| #1301 | 1 | 1 |\n| #1302 | 2 | 0 |\n| #1303 | 2 | 0 |\n| #1304 | 6 | 2 |\n\nThe remaining warnings cover peak heap in repository indexing and timing\nfor Rust chunking and Oracle Forms. The changes still appear in the\nexpanded table whether or not they trigger a warning.\n\n## Example from #1301\n\n![Updated indexing\nreport](https://raw.githubusercontent.com/bosun-ai/swiftide/995e1db166167141dde7b9891c983d901092eb47/benchmarks/indexing/report.png)\n\n<!-- This is an auto-generated comment: release notes by coderabbit.ai\n-->\n\n<!-- coderabbit-ai-generated:v1 -->\n\n## Summary by CodeRabbit\n\n* **New Features**\n* Benchmark reports now account for relative limits, absolute minimum\nchanges, and historical timing variability.\n* Reports show signed metric differences and minimum timing thresholds,\nwith review guidance for time and memory budgets.\n* Loader timings without historical data use a provisional 1 ms minimum\nchange.\n* **Documentation**\n* Updated indexing benchmark guidance to explain thresholds, budget\nusage, and zero-budget behavior.\n\n<!-- end of auto-generated comment: release notes by coderabbit.ai -->",
+          "timestamp": "2026-12-30T20:12:25+01:00",
+          "tree_id": "f4a02732aa16033d7e9698b93daf87940842b58a",
+          "url": "https://github.com/bosun-ai/swiftide/commit/a3f1cc3cc12750fc19b2fcf188975a779d3ea659"
+        },
+        "date": 1798658571484,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "load_files_1",
+            "value": 17143,
+            "range": "± 375",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "load_files_10",
+            "value": 49596,
+            "range": "± 1252",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache_warm/redis",
+            "value": 1394123,
+            "range": "± 143098",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache_warm/redb",
+            "value": 245161,
+            "range": "± 7301",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/8",
+            "value": 1722,
+            "range": "± 1527",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/32",
+            "value": 6169,
+            "range": "± 4721",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/128",
+            "value": 23797,
+            "range": "± 20633",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/2",
+            "value": 4186469,
+            "range": "± 16688",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/2",
+            "value": 2107319,
+            "range": "± 12151",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/8",
+            "value": 16757786,
+            "range": "± 93579",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/8",
+            "value": 2110691,
+            "range": "± 10505",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/32",
+            "value": 66926040,
+            "range": "± 403412",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
+            "value": 2130366,
+            "range": "± 17516",
             "unit": "ns/iter"
           }
         ]
