@@ -49,6 +49,34 @@ Peak tracks live allocations made during the operation, excluding the existing
 input and runtime. It does not measure process RSS. The final column divides
 total allocated bytes by input bytes for MiB/s rows and by nodes for nodes/s rows.
 
+## Coverage and PR feedback
+
+For indexing changes, one GitHub Actions comment follows the latest commit on
+same-repository PRs. Forks and Dependabot get the read-only workflow summary.
+The workflow filters on indexing sources, tree-sitter integrations, shared node,
+metadata and prompt code, the toolchain and the suite itself. Changes only to
+unrelated crates, root lockfiles or benchmark documentation skip PR reporting.
+
+The suite also measures node IDs and fan-out, sparse vectors, Rust and PHP
+chunking, symbol extraction, outlines, compression, titles, summaries, keywords
+and text/code Q&A. A local prompt client renders the real templates and returns
+a fixed response. Tree-sitter uses native code, so dhat captures only the
+Rust allocator portion of those workloads.
+
+Pipeline cases isolate cache hits and misses, splitting and merging, expansion
+and filtering. Three composite workloads cover more complex paths.
+
+- `index_repository` routes Rust and Markdown to separate chunkers and Q&A
+  transformers, merges, embeds, adds metadata and persists the resulting nodes.
+- `index_docs` routes PHP, simple HTML, Markdown and text through four branches,
+  merges, embeds and stores them. The HTML step handles only the fixture tags.
+- `graph_fanout` expands each input twice and keeps half the resulting children
+  in a third chunking stage. It measures pipeline work without a graph database.
+
+Cache probes calculate node IDs and simulate hits or misses. Misses verify that
+the pipeline records one cache write per source after successful storage.
+Throughput for these cases counts source nodes. All fixtures are synthetic.
+
 ## Investigate a change
 
 ```sh

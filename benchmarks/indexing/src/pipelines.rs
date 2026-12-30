@@ -47,6 +47,7 @@ pub enum Flow {
     Misses,
     Split,
     Expand,
+    Recover,
     Graph,
     Docs,
     Repository,
@@ -101,7 +102,7 @@ impl Flow {
                 (
                     pipeline
                         .filter_cached(cache.clone())
-                        .then_store_with(Sink)
+                        .then_store_with(Sink(None))
                         .run()
                         .await?,
                     expected,
@@ -111,13 +112,31 @@ impl Flow {
             Self::Split => {
                 let (md, plain) =
                     pipeline.split_by(|n| n.as_ref().is_ok_and(|n| extension(n, "md")));
-                (md.merge(plain).then_store_with(Sink).run().await?, 256, 0)
+                (
+                    md.merge(plain).then_store_with(Sink(None)).run().await?,
+                    256,
+                    0,
+                )
             }
+            Self::Recover => (
+                pipeline
+                    .filter_cached(cache.clone())
+                    .then(|node: TextNode| {
+                        ensure!(extension(&node, "md"), "unsupported input");
+                        Ok(node)
+                    })
+                    .filter_errors()
+                    .then_store_with(Sink(Some(24)))
+                    .run()
+                    .await?,
+                128,
+                128,
+            ),
             Self::Expand => (
                 pipeline
                     .then_expand(expand)
                     .filter(|n| n.as_ref().is_ok_and(|n| n.chunk == "left"))
-                    .then_store_with(Sink)
+                    .then_store_with(Sink(None))
                     .run()
                     .await?,
                 256,
@@ -134,7 +153,7 @@ impl Flow {
                             Vec::<TextNode>::new().into()
                         }
                     })
-                    .then_store_with(Sink)
+                    .then_store_with(Sink(None))
                     .run()
                     .await?,
                 512,

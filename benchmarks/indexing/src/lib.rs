@@ -74,6 +74,7 @@ pub const CASES: &[(&str, Case)] = &[
     ("cache_hits", Case::Flow(Flow::Hits)),
     ("cache_misses", Case::Flow(Flow::Misses)),
     ("split_merge", Case::Flow(Flow::Split)),
+    ("filter_errors_batch_store", Case::Flow(Flow::Recover)),
     ("expand_filter", Case::Flow(Flow::Expand)),
     ("graph_fanout", Case::Flow(Flow::Graph)),
     ("index_docs", Case::Flow(Flow::Docs)),
@@ -97,12 +98,15 @@ impl EmbeddingModel for Model {
 }
 
 #[derive(Debug, Clone)]
-struct Sink;
+struct Sink(Option<usize>);
 
 #[async_trait]
 impl Persist for Sink {
     type Input = String;
     type Output = String;
+    fn batch_size(&self) -> Option<usize> {
+        self.0
+    }
     async fn setup(&self) -> Result<()> {
         Ok(())
     }
@@ -259,7 +263,7 @@ impl Fixture {
                 let stats = Pipeline::from_stream(nodes)
                     .with_concurrency(1)
                     .then(Ok)
-                    .then_store_with(Sink)
+                    .then_store_with(Sink(None))
                     .run()
                     .await?;
                 ensure!(stats.nodes_stored == 1000);

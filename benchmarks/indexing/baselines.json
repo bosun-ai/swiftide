@@ -54,6 +54,11 @@
     "bytes": 1272795,
     "peak": 99796
   },
+  "filter_errors_batch_store": {
+    "allocations": 3849,
+    "bytes": 1481059,
+    "peak": 42632
+  },
   "graph_fanout": {
     "allocations": 19011,
     "bytes": 3911963,
