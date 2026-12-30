@@ -155,8 +155,11 @@ duckdb = ["swiftide-integrations/duckdb"]
 
 #! ### Other 
 
-## MCP tool support for agents (tools only)
+## MCP client for agent tools, resources, resource templates and prompts
 mcp = ["swiftide-agents", "swiftide-agents/mcp"]
+
+## MCP with Streamable HTTP and TLS
+mcp-http = ["mcp", "swiftide-agents/mcp-http"]
 
 ## Metrics for usage, pipeline and agent performance
 metrics = ["swiftide-integrations/metrics", "swiftide-core/metrics"]

@@ -37,7 +37,7 @@ It shows how to:
   that describe one pull request in several entries back to the model;
 - end with structured output: a `StopWithArgs` tool whose JSON schema is `ReleaseNotes`, read back
   from `StopReason::RequestedByTool`;
-- add tools from an MCP server (`McpToolbox`), and trace everything to Langfuse.
+- add tools from an MCP server (`McpClient`), and trace everything to Langfuse.
 
 ## Prerequisites
 
@@ -139,7 +139,7 @@ The documentation includes these regions of the source:
 | `stop_schema` | `src/notes.rs` | `ReleaseNotes` and its `StopWithArgs` tool. |
 | `render` | `src/notes.rs` | Printing the structured result. |
 | `approval` | `src/session.rs` | Handling `FeedbackRequired`, approving or refusing, resuming, and only reporting success when the approved write succeeded. |
-| `mcp` | `src/mcp.rs` | Starting an MCP server and adding a whitelisted `McpToolbox`. |
+| `mcp` | `src/mcp.rs` | Starting an MCP server and adding a whitelisted `McpClient`. |
 | `langfuse` | `src/telemetry.rs` | The Langfuse tracing layer. |
 
 ## Notes
@@ -164,6 +164,4 @@ The documentation includes these regions of the source:
   nudge at the limit.
 - `ScopedExecutor`/`LocalExecutor` set the working directory; they do not sandbox. Absolute paths
   and `..` would still escape, which is why tool arguments are parsed into `RepoPath` first.
-- Swiftide registers MCP tools as `<server>:<tool>`, which `OpenAI` rejects, so `src/mcp.rs`
-  renames them (`github-mcp-server_get_pull_request`).
 - The GitHub MCP server has no tool to create releases; this example only reads pull requests.
