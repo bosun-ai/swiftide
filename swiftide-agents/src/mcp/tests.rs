@@ -337,3 +337,68 @@ async fn server_errors_count_toward_the_agent_retry_limit() {
         matches!(agent.history().await.unwrap().last(),Some(ChatMessage::ToolOutput(_,ToolOutput::Fail(reason))) if reason.contains("try again"))
     );
 }
+
+#[tokio::test]
+#[allow(deprecated)]
+async fn existing_toolbox_callers_keep_their_names_filters_and_async_shutdown() {
+    use crate::tools::mcp::{McpToolbox, ToolFilter};
+
+    let mut toolbox = McpToolbox::try_from_transport(server(json!({"tools":{}}), true))
+        .await
+        .unwrap();
+    assert_eq!(toolbox.name(), "MCP Toolbox");
+    let mut filtered: McpToolbox = toolbox
+        .with_name("display")
+        .with_whitelist(["echo"])
+        .to_owned();
+    assert_eq!(ToolBox::name(&filtered), "display");
+    let tools = filtered.available_tools().await.unwrap();
+    assert_eq!(tools.len(), 1);
+    let echo = &tools[0];
+    assert_eq!(echo.name(), "legacy:echo");
+    assert_eq!(echo.tool_spec().name, "legacy:echo");
+    let request = ToolCall::builder()
+        .id("1")
+        .name("legacy:echo")
+        .args(r#"{"text":"hello"}"#)
+        .build()
+        .unwrap();
+    let result = echo.invoke(&(), &request).await.unwrap();
+    assert_eq!(result.content(), Some(r#"{"text":"hello"}"#));
+
+    let filter: ToolFilter = serde_json::from_value(json!({"Whitelist":[]})).unwrap();
+    toolbox.with_filter(filter);
+    assert!(toolbox.available_tools().await.unwrap().is_empty());
+    assert_eq!(filtered.available_tools().await.unwrap().len(), 1);
+    toolbox.cancel().await.unwrap();
+    filtered.cancel().await.unwrap();
+    assert!(filtered.available_tools().await.is_err());
+    assert!(echo.invoke(&(), &request).await.is_err());
+}
+
+#[tokio::test]
+#[allow(deprecated)]
+async fn existing_running_service_constructor_still_accepts_client_config() {
+    use crate::tools::mcp::McpToolbox;
+    use rmcp::{
+        ClientLifecycleMode, ClientServiceExt,
+        model::{ClientConfig, ProtocolVersion},
+    };
+
+    let service = ClientConfig::default()
+        .serve_with_lifecycle(
+            server(json!({"tools":{}}), true),
+            ClientLifecycleMode::Auto {
+                preferred_versions: vec![ProtocolVersion::V_2026_07_28],
+                legacy_version: Some(ProtocolVersion::V_2025_11_25),
+            },
+        )
+        .await
+        .unwrap();
+    let mut toolbox = McpToolbox::from_running_service(service);
+    toolbox.with_whitelist(["echo"]);
+    assert_eq!(
+        toolbox.available_tools().await.unwrap()[0].name(),
+        "legacy:echo"
+    );
+}

@@ -281,6 +281,12 @@ search to the agent. The viewer token supplies the underlying read permissions.
 
 #### Migrate existing MCP agents
 
+Existing code can keep using `swiftide::agents::tools::mcp::McpToolbox` and
+`ToolFilter` with a deprecation warning. The compatibility API keeps the legacy
+handshake, mutable configuration, serialized filters, `server:tool` names and
+awaitable shutdown. Switch to `McpClient` when you need modern discovery,
+resource access or prompts.
+
 | Previous API | Replacement |
 | --- | --- |
 | `swiftide::agents::tools::mcp::McpToolbox` | `swiftide::agents::mcp::McpClient` |
@@ -289,9 +295,9 @@ search to the agent. The viewer token supplies the underlying read permissions.
 | `with_whitelist` and exclusion filters | `allow` and `deny` consume the client and return the configured value. The last filter wins. |
 | `cancel().await?` | `cancel()` signals shutdown for all clones. |
 
-Agent names change from `server:tool` to `server_tool`. Update saved tool references,
+When you migrate, agent tool names change from `server:tool` to `server_tool`. Update saved tool references,
 approval rules and hooks. Swiftide replaces unsupported characters with underscores
-and limits names to 64 characters. Use `with_name` to override the server prefix.
+and limits names to 64 characters. On the new client, `with_name` overrides even a nonempty server prefix.
 Filters and direct calls still use the original tool names.
 
 ## Typed Task Graphs

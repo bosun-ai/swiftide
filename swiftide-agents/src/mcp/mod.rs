@@ -5,6 +5,12 @@
 //! For example, use `transport-child-process` for stdio or
 //! `transport-streamable-http-client-reqwest` and `reqwest` for HTTPS.
 //!
+//! Existing agents may keep using the deprecated `tools::mcp::McpToolbox` API.
+//! When switching to [`McpClient`], use [`McpClient::connect`] instead of
+//! `try_from_transport`, keep the value returned by each configuration method,
+//! and update saved tool names from `server:tool` to `server_tool`.
+//! [`McpClient::cancel`] signals shutdown synchronously.
+//!
 //! # Share a connection with an agent
 //!
 //! This example starts a local server with Node.js 24+ and npm. Only run trusted commands.
@@ -62,6 +68,7 @@
 //! ```
 #[cfg(test)]
 mod interop;
+pub(crate) mod legacy;
 mod prompts;
 mod resources;
 #[cfg(test)]
