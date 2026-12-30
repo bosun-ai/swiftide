@@ -203,10 +203,15 @@ impl<T: Chunk> Node<T> {
     ///
     /// WARN: Does not memoize the id. Use sparingly.
     pub fn id(&self) -> uuid::Uuid {
-        // Calculate the identifier based on the path and chunk as bytes
-        let bytes = [self.path.as_os_str().as_bytes(), self.chunk.as_ref()].concat();
+        use md5::{Digest, Md5};
 
-        uuid::Uuid::new_v3(&uuid::Uuid::NAMESPACE_OID, &bytes)
+        // Same input as Uuid::new_v3(namespace, path + chunk), without copying
+        // the document into a temporary buffer on every lookup.
+        let mut digest = Md5::new();
+        digest.update(uuid::Uuid::NAMESPACE_OID.as_bytes());
+        digest.update(self.path.as_os_str().as_bytes());
+        digest.update(self.chunk.as_ref());
+        uuid::Builder::from_md5_bytes(digest.finalize().into()).into_uuid()
     }
 
     /// Returns the id of the first node this node was derived from, if any.
@@ -358,6 +363,23 @@ impl Into<String> for EmbeddedField {
 mod tests {
     use super::*;
     use test_case::test_case;
+
+    #[test]
+    fn ids_match_stored_v3_keys_even_for_binary_paths_and_mutated_nodes() {
+        use std::os::unix::ffi::OsStringExt as _;
+        let mut node = Node::<Vec<u8>>::default();
+        for size in [0, 1, 39, 40, 47, 48, 63, 64, 65, 4096] {
+            node.chunk = vec![0xff; size];
+            for path in [Vec::new(), b"docs/file".to_vec(), vec![0xff, 0x80]] {
+                node.path = std::ffi::OsString::from_vec(path.clone()).into();
+                let input = [path.as_slice(), node.chunk.as_slice()].concat();
+                assert_eq!(
+                    node.id(),
+                    uuid::Uuid::new_v3(&uuid::Uuid::NAMESPACE_OID, &input)
+                );
+            }
+        }
+    }
 
     #[test]
     fn text_identity_survives_storage_without_changing_embedding_inputs() {

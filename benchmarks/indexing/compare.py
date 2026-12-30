@@ -27,13 +27,15 @@ def history(source, environment):
     return {key: median(values[-5:]) for key, values in samples.items() if len(values) >= 5}
 
 
-def compare(value, reference, limit):
-    if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
+def compare(value, reference, limit, *, heap=False):
+    if type(value) not in (int, float) or not math.isfinite(value) or value < 0 or (not heap and value == 0):
         raise ValueError(f"Invalid measurement {value}")
     if reference is None:
         return "new", False
-    if not math.isfinite(reference) or reference <= 0:
+    if not math.isfinite(reference) or reference < 0 or (not heap and reference == 0):
         raise ValueError(f"Invalid baseline {reference}")
+    if reference == 0:
+        return ("new allocation ⚠", True) if value else ("unchanged", False)
     exceeded = value * 100 > reference * (100 + limit)
     delta = (value - reference) * 100 / reference
     return f"{delta:+.1f}%" + (" ⚠" if exceeded else ""), exceeded
@@ -64,7 +66,7 @@ def report(root, heap, budgets, timings, environment):
             else:
                 cells.append("—")
                 continue
-            delta, exceeded = compare(value, reference, limit)
+            delta, exceeded = compare(value, reference, limit, heap=metric != "time")
             if exceeded:
                 regressions.append(key)
             rows.append(dict(name=key, unit=UNITS[metric], value=value, extra=environment))

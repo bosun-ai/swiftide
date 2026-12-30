@@ -31,6 +31,13 @@ class PerformanceReport(unittest.TestCase):
                 self.assertFalse(compare(100 + limit, 100, limit)[1])
                 self.assertTrue(compare(101 + limit, 100, limit)[1])
 
+    def test_allocation_free_workloads_can_be_measured_and_budgeted(self):
+        self.assertEqual(compare(0, 32, 2, heap=True), ("-100.0%", False))
+        self.assertFalse(compare(0, 0, 2, heap=True)[1])
+        self.assertTrue(compare(1, 0, 2, heap=True)[1])
+        with self.assertRaises(ValueError):
+            compare(-1, 0, 2, heap=True)
+
     def test_invalid_results_are_errors_even_without_history(self):
         for value in (0, -1, None, float("nan"), float("inf")):
             with self.assertRaises(ValueError):
