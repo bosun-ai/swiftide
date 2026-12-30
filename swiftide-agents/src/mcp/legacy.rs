@@ -238,7 +238,7 @@ impl ToolBox for LegacyToolbox {
         }
         .await;
         #[cfg(feature = "otel")]
-        let result = result.inspect_err(|_| super::record_failure());
+        let result = result.inspect_err(|_| super::record_failure("_OTHER"));
         result
     }
 
@@ -271,20 +271,6 @@ struct McpTool {
 
 #[async_trait]
 impl Tool for McpTool {
-    #[cfg_attr(feature = "otel", tracing::instrument(
-        target = "swiftide::gen_ai",
-        name = "tools/call",
-        skip_all,
-        fields(
-            otel.kind = "client",
-            mcp.method.name = "tools/call",
-            otel.name = %format_args!("tools/call {}", self.server_tool_name),
-            gen_ai.operation.name = "execute_tool",
-            gen_ai.tool.name = %self.server_tool_name,
-            error.type,
-            otel.status_code
-        )
-    ))]
     async fn invoke(
         &self,
         _agent_context: &dyn swiftide_core::AgentContext,
@@ -353,11 +339,16 @@ impl Tool for McpTool {
                 // while still being successful (e.g. optional echo with null input).
                 None => Ok("Tool executed successfully".into()),
             }
-        }
-        .await;
+        };
         #[cfg(feature = "otel")]
-        let result = result.inspect_err(|_| super::record_failure());
-        result
+        let result = {
+            use futures_util::TryFutureExt as _;
+            use tracing::Instrument as _;
+            result
+                .inspect_err(|_| super::record_failure("tool_error"))
+                .instrument(super::adapter_span(&self.server_tool_name))
+        };
+        result.await
     }
 
     fn name(&self) -> std::borrow::Cow<'_, str> {

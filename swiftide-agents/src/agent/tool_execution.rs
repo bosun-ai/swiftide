@@ -133,7 +133,13 @@ impl Agent {
                     .cloned();
                 let context = Arc::clone(&agent.context);
                 invoke_hooks!(BeforeTool, *agent, call);
-                execution.dispatch(key, tool, context);
+                execution.dispatch(
+                    key,
+                    tool,
+                    context,
+                    #[cfg(feature = "otel")]
+                    agent.name(),
+                );
             }
         }
 
@@ -183,6 +189,7 @@ enum DispatchedTool {
 }
 
 struct ToolResult {
+    #[cfg(not(feature = "otel"))]
     span: tracing::Span,
     output: Result<ToolOutput, ToolError>,
     next_hook: usize,
@@ -217,24 +224,11 @@ impl ToolResult {
                 (message, failure)
             }
         };
+        // Only expose the hook-approved result. The execution span has already closed.
         #[cfg(feature = "otel")]
-        if failure.is_some() || matches!(message, ToolOutput::Fail(_) | ToolOutput::AgentFailed(_))
-        {
-            self.span
-                .record("error.type", "tool_error")
-                .record("otel.status_code", "ERROR");
-        }
-        #[cfg(feature = "otel")]
-        if message.is_feedback_required() {
-            self.span.record("swiftide.approval_required", true);
-        }
+        trace_tool_output(call, &message);
+        #[cfg(not(feature = "otel"))]
         self.span.in_scope(|| trace_tool_output(call, &message));
-        // A hook can park this result until a later invocation. Release the
-        // parent chain before waiting for feedback or writing history.
-        #[cfg(feature = "otel")]
-        {
-            self.span = tracing::Span::none();
-        }
         (message, failure)
     }
 }
@@ -333,6 +327,7 @@ impl ToolExecution {
         key: &ExecutionKey,
         tool: Option<Box<dyn Tool>>,
         context: Arc<dyn AgentContext>,
+        #[cfg(feature = "otel")] agent_name: &str,
     ) {
         let tool_call = Arc::clone(&key.0);
         if tool.is_some() {
@@ -348,7 +343,10 @@ impl ToolExecution {
         let span = tracing::info_span!(target: "swiftide::gen_ai", "tool",
             otel.name = %format_args!("execute_tool {}",tool_call.name()),
             gen_ai.operation.name = "execute_tool",
+            gen_ai.agent.name = agent_name,
             gen_ai.tool.name = tool_call.name(),
+            mcp.method.name = tracing::field::Empty,
+            rpc.status_code = tracing::field::Empty,
             gen_ai.tool.call.id = tool_call.id(),
             otel.status_code = tracing::field::Empty,
             error.type = tracing::field::Empty,
@@ -364,9 +362,12 @@ impl ToolExecution {
                         tool_call.name()
                     ))),
                 };
+                #[cfg(feature = "otel")]
+                record_tool_outcome(&span, &output);
                 ToolResult {
                     requested_feedback: matches!(output, Ok(ToolOutput::FeedbackRequired(_))),
                     output,
+                    #[cfg(not(feature = "otel"))]
                     span,
                     next_hook: 0,
                 }
@@ -376,6 +377,21 @@ impl ToolExecution {
 
         self.tools
             .insert(key.clone(), DispatchedTool::Running(handle));
+    }
+}
+
+#[cfg(feature = "otel")]
+fn record_tool_outcome(span: &tracing::Span, output: &Result<ToolOutput, ToolError>) {
+    match output {
+        Err(_) | Ok(ToolOutput::Fail(_) | ToolOutput::AgentFailed(_)) => {
+            span.record("error.type", "tool_error")
+                .record("otel.status_code", "ERROR");
+            tracing::event!(name: "gen_ai.execute_tool.exception", target:"swiftide::events", tracing::Level::WARN, exception.type="tool_error");
+        }
+        Ok(ToolOutput::FeedbackRequired(_)) => {
+            span.record("swiftide.approval_required", true);
+        }
+        _ => {}
     }
 }
 
@@ -423,7 +439,12 @@ fn pending_tool_calls(messages: &[ChatMessage]) -> Vec<ToolCall> {
 /// layers copy it regardless.
 fn trace_tool_output(tool_call: &ToolCall, output: &ToolOutput) {
     #[cfg(feature = "otel")]
-    swiftide_otel::tool_details(tool_call.name(), tool_call.args(), output.as_text());
+    swiftide_otel::tool_details(
+        tool_call.name(),
+        tool_call.id(),
+        tool_call.args(),
+        output.as_text(),
+    );
     if cfg!(feature = "langfuse") {
         debug!(
             langfuse.output = %output,

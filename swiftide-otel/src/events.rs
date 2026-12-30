@@ -65,7 +65,7 @@ pub fn details<'a>(
 }
 
 #[doc(hidden)]
-pub fn tool_details(name: &str, args: Option<&str>, result: Option<&str>) {
+pub fn tool_details(name: &str, id: &str, args: Option<&str>, result: Option<&str>) {
     let Some((args, result)) = tracing::dispatcher::get_default(|dispatch| {
         let policy = dispatch.downcast_ref::<Content>()?;
         let mut available = policy.limit;
@@ -77,7 +77,7 @@ pub fn tool_details(name: &str, args: Option<&str>, result: Option<&str>) {
         return;
     };
     tracing::event!(name:"swiftide.tool.details",target:"swiftide::events",tracing::Level::DEBUG,
-        gen_ai.tool.name=name,swiftide.tool.arguments=args.as_deref(),swiftide.tool.result=result.as_deref());
+        gen_ai.tool.name=name,gen_ai.tool.call.id=id,swiftide.tool.arguments=args.as_deref(),swiftide.tool.result=result.as_deref());
 }
 
 #[doc(hidden)]
@@ -104,7 +104,7 @@ pub fn retrieval_details<'a, I: Iterator<Item = &'a str>>(query: &str, documents
         return;
     };
     tracing::event!(name:"swiftide.retrieval.details",target:"swiftide::events",tracing::Level::DEBUG,
-        gen_ai.retrieval.query.text=query.as_deref(),swiftide.documents=docs.as_str());
+        swiftide.retrieval.query=query.as_deref(),swiftide.documents=docs.as_str());
 }
 
 /// Bridge Swiftide's named tracing events to structured OpenTelemetry log records.

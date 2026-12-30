@@ -28,6 +28,8 @@ impl SimplePrompt for Anthropic {
             None,
             false,
         );
+        #[cfg(feature = "otel")]
+        span.record("gen_ai.prompt.name", prompt.template_name());
         let call = async {
             let model = &self.default_options.prompt_model;
 
@@ -37,6 +39,8 @@ impl SimplePrompt for Anthropic {
                 .build()
                 .map_err(LanguageModelError::permanent)?;
 
+            #[cfg(feature = "otel")]
+            super::chat_completion::record_request(&request);
             let response = self.client.messages().create(request).await.map_err(|e| {
                 match &e {
                     AnthropicError::NetworkError(_) => LanguageModelError::TransientError(e.into()),
@@ -47,6 +51,8 @@ impl SimplePrompt for Anthropic {
                     _ => LanguageModelError::PermanentError(e.into()),
                 }
             })?;
+            #[cfg(feature = "otel")]
+            super::chat_completion::record_response(&response);
 
             if let Some(usage) = response.usage.as_ref() {
                 let usage = Usage {

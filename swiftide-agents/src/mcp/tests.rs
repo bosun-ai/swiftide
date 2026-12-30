@@ -402,3 +402,67 @@ async fn existing_running_service_constructor_still_accepts_client_config() {
         "legacy:echo"
     );
 }
+
+#[cfg(feature = "otel")]
+#[tokio::test]
+async fn only_the_adapter_reuses_the_executing_tool_span() {
+    use std::sync::{Arc, Mutex};
+    use tracing::Instrument as _;
+    use tracing_subscriber::{Layer, Registry, layer::Context, prelude::*};
+
+    #[derive(Default, Clone)]
+    struct Calls(Arc<Mutex<Vec<&'static str>>>);
+    impl Layer<Registry> for Calls {
+        fn on_new_span(
+            &self,
+            attrs: &tracing::span::Attributes<'_>,
+            _: &tracing::Id,
+            _: Context<'_, Registry>,
+        ) {
+            if attrs.metadata().target() == "swiftide::gen_ai" {
+                self.0.lock().unwrap().push(attrs.metadata().name());
+            }
+        }
+        fn on_record(
+            &self,
+            id: &tracing::Id,
+            values: &tracing::span::Record<'_>,
+            ctx: Context<'_, Registry>,
+        ) {
+            if ctx
+                .span(id)
+                .unwrap()
+                .metadata()
+                .fields()
+                .field("mcp.method.name")
+                .is_some_and(|field| values.contains(&field))
+            {
+                self.0.lock().unwrap().push("method");
+            }
+        }
+    }
+    let client = McpClient::connect(server(json!({"tools":{}}), false))
+        .await
+        .unwrap();
+    let tools = client.available_tools().await.unwrap();
+    let calls = Calls::default();
+    let _guard = tracing::subscriber::set_default(Registry::default().with(calls.clone()));
+    let span =
+        tracing::info_span!(target:"swiftide::gen_ai","tool",mcp.method.name=tracing::field::Empty);
+    async {
+        tools[0]
+            .invoke(&(), &call(&json!({"text":null})))
+            .await
+            .unwrap();
+        client
+            .call_tool(
+                "echo",
+                Some(serde_json::from_value(json!({"text":"test"})).unwrap()),
+            )
+            .await
+            .unwrap();
+    }
+    .instrument(span)
+    .await;
+    assert_eq!(*calls.0.lock().unwrap(), ["tool", "method", "mcp"]);
+}

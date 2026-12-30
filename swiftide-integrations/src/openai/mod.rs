@@ -383,16 +383,14 @@ pub(crate) fn request_body_with_extra_body<T: Serialize>(
 ) -> Result<serde_json::Value, LanguageModelError> {
     let mut body = serde_json::to_value(request).map_err(LanguageModelError::permanent)?;
 
-    if extra_body.is_empty() {
-        return Ok(body);
+    if !extra_body.is_empty() {
+        let object = body.as_object_mut().ok_or_else(|| {
+            LanguageModelError::permanent("OpenAI request must serialize to a JSON object")
+        })?;
+        object.extend(extra_body.clone());
     }
-
-    let object = body.as_object_mut().ok_or_else(|| {
-        LanguageModelError::permanent("OpenAI request must serialize to a JSON object")
-    })?;
-
-    object.extend(extra_body.clone());
-
+    #[cfg(feature = "otel")]
+    crate::inference_telemetry::record_request(&body);
     Ok(body)
 }
 
@@ -734,8 +732,25 @@ fn provider_name<C: async_openai::config::Config + Default + 'static>() -> &'sta
 }
 
 #[cfg(feature = "otel")]
+fn chat_tier(tier: &async_openai::types::chat::ServiceTier) -> &'static str {
+    use async_openai::types::chat::ServiceTier;
+    match tier {
+        ServiceTier::Auto => "auto",
+        ServiceTier::Default => "default",
+        ServiceTier::Flex => "flex",
+        ServiceTier::Scale => "scale",
+        ServiceTier::Priority => "priority",
+        ServiceTier::Fast => "fast",
+    }
+}
+
+#[cfg(feature = "otel")]
 fn record_response(response: &async_openai::types::chat::CreateChatCompletionResponse) {
     tracing::Span::current()
+        .record(
+            "openai.response.service_tier",
+            response.service_tier.as_ref().map(chat_tier),
+        )
         .record("gen_ai.response.id", &response.id)
         .record("gen_ai.response.model", &response.model);
     record_reasons(

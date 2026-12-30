@@ -64,6 +64,15 @@ pub static SWIFTIDE_TERA: LazyLock<RwLock<Tera>> = LazyLock::new(|| RwLock::new(
 const TEMPLATE_NAME: &str = "__tera_one_off";
 
 impl Prompt {
+    /// Name supplied to [`Prompt::from_compiled_template`]. Inline templates have no name.
+    #[must_use]
+    pub fn template_name(&self) -> Option<&str> {
+        match &self.template_ref {
+            TemplateRef::Tera(name) => Some(name),
+            _ => None,
+        }
+    }
+
     /// Compile a transformer template once for reuse across cloned prompts.
     /// Invalid templates still report errors when rendered with context.
     #[doc(hidden)]

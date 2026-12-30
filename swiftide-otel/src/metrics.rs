@@ -58,7 +58,14 @@ impl GenAiMetrics {
             chunk: seconds("gen_ai.client.inference.time_per_output_chunk"),
             inference: seconds("gen_ai.client.inference.duration"),
             embeddings: seconds("gen_ai.client.embeddings.duration"),
-            agent: seconds("gen_ai.invoke_agent.duration"),
+            agent: meter
+                .f64_histogram("gen_ai.invoke_agent.duration")
+                .with_unit("s")
+                .with_boundaries(vec![
+                    0.1, 0.2, 0.4, 0.8, 1.6, 3.2, 6.4, 12.8, 25.6, 51.2, 102.4, 204.8, 409.6, 900.,
+                    1800., 3600., 7200., 14400., 43200., 86400.,
+                ])
+                .build(),
             tool: seconds("gen_ai.execute_tool.duration"),
             retrieval: seconds("gen_ai.retrieval.duration"),
             first: seconds("gen_ai.client.inference.time_to_first_chunk"),
@@ -82,6 +89,7 @@ struct Operation {
     start: Instant,
     labels: Vec<KeyValue>,
     usage: [Option<u64>; 5],
+    audio: [u64; 2],
     first: Option<f64>,
     previous_chunk: Option<Instant>,
     inference_calls: u64,
@@ -92,16 +100,35 @@ impl Visit for Operation {
     fn record_debug(&mut self, _: &Field, _: &dyn std::fmt::Debug) {}
     fn record_str(&mut self, field: &Field, value: &str) {
         match field.name() {
+            "gen_ai.prompt.name"
+                if self
+                    .labels
+                    .iter()
+                    .any(|label| label.key.as_str() == "mcp.method.name") =>
+            {
+                self.labels
+                    .push(KeyValue::new(field.name(), value.to_owned()));
+            }
             "gen_ai.operation.name"
             | "mcp.method.name"
+            | "rpc.status_code"
             | "gen_ai.provider.name"
             | "gen_ai.request.model"
             | "gen_ai.response.model"
             | "gen_ai.tool.name"
             | "gen_ai.agent.name"
-            | "error.type" => self
-                .labels
-                .push(KeyValue::new(field.name(), value.to_owned())),
+            | "error.type" => {
+                if field.name() == "error.type"
+                    && self
+                        .labels
+                        .iter()
+                        .any(|label| label.key.as_str() == "error.type")
+                {
+                    return;
+                }
+                self.labels
+                    .push(KeyValue::new(field.name(), value.to_owned()));
+            }
             _ => {}
         }
     }
@@ -110,6 +137,8 @@ impl Visit for Operation {
             return;
         };
         match field.name() {
+            "swiftide.audio.input_tokens" => self.audio[0] = value,
+            "swiftide.audio.output_tokens" => self.audio[1] = value,
             "gen_ai.usage.input_tokens" => self.usage[0] = Some(value),
             "gen_ai.usage.output_tokens" => self.usage[1] = Some(value),
             "gen_ai.usage.cache_read.input_tokens" => self.usage[2] = Some(value),
@@ -137,6 +166,7 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for GenAiMetrics {
             start: Instant::now(),
             labels: Vec::with_capacity(6),
             usage: [None; 5],
+            audio: [0; 2],
             first: None,
             previous_chunk: None,
             inference_calls: 0,
@@ -192,7 +222,16 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for GenAiMetrics {
         };
         let elapsed = op.start.elapsed().as_secs_f64();
         let labels = &mut op.labels;
-        if span.fields().field("mcp.method.name").is_some() {
+        if labels.iter().any(|kv| kv.key.as_str() == "mcp.method.name") {
+            if span.name() == "tool" {
+                self.tool.record(elapsed, labels);
+            }
+            labels.retain(|label| {
+                !matches!(
+                    label.key.as_str(),
+                    "gen_ai.operation.name" | "gen_ai.agent.name"
+                )
+            });
             self.mcp.record(elapsed, labels);
             return;
         }
@@ -203,15 +242,23 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for GenAiMetrics {
             .as_deref()
         {
             Some("chat") => {
-                // Swiftide exposes aggregate counts. Avoid guessing the modality
-                // of a potentially multimodal prompt or response.
-                labels.push(KeyValue::new("gen_ai.token.modality", "unknown"));
-                for (counter, count) in self.usage[..4].iter().zip(op.usage) {
-                    if let Some(count) = count.filter(|n| *n > 0) {
-                        counter.add(count, labels);
+                // Audio is a contribution to the total. Never infer the remaining modality.
+                for (i, counter) in self.usage[..4].iter().enumerate() {
+                    let Some(total) = op.usage[i] else { continue };
+                    let audio = op
+                        .audio
+                        .get(i)
+                        .copied()
+                        .filter(|n| *n <= total)
+                        .unwrap_or_default();
+                    for (modality, count) in [("audio", audio), ("unknown", total - audio)] {
+                        if count > 0 {
+                            labels.push(KeyValue::new("gen_ai.token.modality", modality));
+                            counter.add(count, labels);
+                            labels.pop();
+                        }
                     }
                 }
-                labels.pop();
                 if let Some(reasoning) = op.usage[4].filter(|n| *n > 0) {
                     self.usage[4].add(reasoning, labels);
                 }

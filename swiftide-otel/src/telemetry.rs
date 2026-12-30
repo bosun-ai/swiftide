@@ -8,9 +8,10 @@ use tracing::{Instrument as _, Span, field::Empty};
 
 /// Create one span at the provider boundary, before dispatching the request.
 pub fn model_span(provider: &str, model: Option<&str>, batch: Option<usize>, stream: bool) -> Span {
+    let separator = if model.is_some() { " " } else { "" };
     if let Some(size) = batch {
         return tracing::info_span!(target: "swiftide::gen_ai", "embeddings",
-            otel.name = %format_args!("embeddings {}",model.unwrap_or_default()),
+            otel.name = %format_args!("embeddings{separator}{}",model.unwrap_or_default()),
             otel.kind = if provider == "fastembed" { "internal" } else { "client" },
             gen_ai.operation.name = "embeddings",
             gen_ai.provider.name = provider,
@@ -23,12 +24,27 @@ pub fn model_span(provider: &str, model: Option<&str>, batch: Option<usize>, str
         );
     }
     tracing::info_span!(target: "swiftide::gen_ai", "chat",
-        otel.name = %format_args!("chat {}",model.unwrap_or_default()),
+        otel.name = %format_args!("chat{separator}{}",model.unwrap_or_default()),
         otel.kind = "client",
         gen_ai.operation.name = "chat",
         gen_ai.provider.name = provider,
         gen_ai.request.model = model,
-        gen_ai.request.stream = stream,
+        gen_ai.request.stream = stream.then_some(true),
+        gen_ai.request.seed = Empty,
+        gen_ai.request.choice.count = Empty,
+        gen_ai.request.top_k = Empty,
+        gen_ai.request.temperature = Empty,
+        gen_ai.request.top_p = Empty,
+        gen_ai.request.max_tokens = Empty,
+        gen_ai.request.reasoning.level = Empty,
+        gen_ai.request.previous_response.id = Empty,
+        gen_ai.output.type = Empty,
+        gen_ai.prompt.name = Empty,
+        gen_ai.conversation.id = Empty,
+        openai.request.service_tier = Empty,
+        openai.response.service_tier = Empty,
+        swiftide.audio.input_tokens = Empty,
+        swiftide.audio.output_tokens = Empty,
         gen_ai.response.model = Empty,
         gen_ai.response.id = Empty,
         gen_ai.usage.reasoning.output_tokens = Empty,
@@ -58,6 +74,14 @@ pub fn usage(span: &Span, usage: &Usage) {
             usage.cache_write_input_tokens().map(i64::from),
         );
     if let Some(details) = usage.normalized().details {
+        span.record(
+            "swiftide.audio.input_tokens",
+            details.input.audio_tokens.map(i64::from),
+        )
+        .record(
+            "swiftide.audio.output_tokens",
+            details.output.audio_tokens.map(i64::from),
+        );
         span.record(
             "gen_ai.usage.reasoning.output_tokens",
             details.output.reasoning_tokens.map(i64::from),

@@ -571,6 +571,35 @@ fn error_chain_message(error: &(dyn std::error::Error + 'static)) -> String {
 }
 
 fn inference_config_from_options(options: &Options) -> Option<InferenceConfiguration> {
+    #[cfg(feature = "otel")]
+    {
+        let span = tracing::Span::current();
+        span.record("gen_ai.request.max_tokens", options.max_tokens)
+            .record("gen_ai.request.temperature", options.temperature)
+            .record("gen_ai.request.top_p", options.top_p)
+            .record(
+                "gen_ai.request.reasoning.level",
+                options.reasoning_effort.map(ReasoningEffort::as_str),
+            );
+        if let Some(fields) = options
+            .additional_model_request_fields
+            .as_ref()
+            .and_then(Document::as_object)
+        {
+            for (key, field) in [
+                ("top_k", "gen_ai.request.top_k"),
+                ("seed", "gen_ai.request.seed"),
+            ] {
+                if let Some(value) = fields
+                    .get(key)
+                    .and_then(Document::as_number)
+                    .and_then(|n| i64::try_from(*n).ok())
+                {
+                    span.record(field, value);
+                }
+            }
+        }
+    }
     let mut builder = InferenceConfiguration::builder();
     let mut has_any_value = false;
 

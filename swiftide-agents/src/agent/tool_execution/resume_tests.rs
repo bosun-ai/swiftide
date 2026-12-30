@@ -82,8 +82,16 @@ async fn parallel_executions_keep_their_own_results_for_the_same_call_id() {
         &payment,
         Some(Box::new(first_charge.clone())),
         context.clone(),
+        #[cfg(feature = "otel")]
+        "first",
     );
-    second.dispatch(&payment, Some(Box::new(second_charge.clone())), context);
+    second.dispatch(
+        &payment,
+        Some(Box::new(second_charge.clone())),
+        context,
+        #[cfg(feature = "otel")]
+        "second",
+    );
     tokio::join!(
         first_charge.started.notified(),
         second_charge.started.notified()
@@ -686,4 +694,43 @@ async fn waiting_for_hook_feedback_preserves_an_earlier_stop() {
         agent.stop_reason(),
         Some(&StopReason::RequestedByTool(stop, None))
     );
+}
+
+#[cfg(feature = "otel")]
+#[tokio::test]
+async fn fast_tool_span_closes_while_earlier_sibling_is_still_running() {
+    use tracing_subscriber::{Layer, Registry, layer::Context, prelude::*};
+
+    struct Closed(Arc<Notify>);
+    impl Layer<Registry> for Closed {
+        fn on_close(&self, id: tracing::Id, ctx: Context<'_, Registry>) {
+            if ctx.span(&id).unwrap().name() == "tool" {
+                self.0.notify_one();
+            }
+        }
+    }
+
+    let closed = Arc::new(Notify::new());
+    let _guard = tracing::subscriber::set_default(Registry::default().with(Closed(closed.clone())));
+    let mut execution = ToolExecution::default();
+    let slow = Charge::default();
+    let fast = Charge::default();
+    let context = Arc::new(crate::DefaultContext::default());
+    let first = ExecutionKey(Arc::new(call("charge", "slow")));
+    let second = ExecutionKey(Arc::new(call("charge", "fast")));
+    execution.dispatch(
+        &first,
+        Some(Box::new(slow.clone())),
+        context.clone(),
+        "billing",
+    );
+    execution.dispatch(&second, Some(Box::new(fast.clone())), context, "billing");
+    tokio::join!(slow.started.notified(), fast.started.notified());
+    fast.release.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(2), closed.notified())
+        .await
+        .expect("fast tool should close before either result is collected");
+    slow.release.notify_one();
+    execution.join(&first).await.unwrap();
+    execution.join(&second).await.unwrap();
 }

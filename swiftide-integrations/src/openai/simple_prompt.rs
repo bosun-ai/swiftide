@@ -58,6 +58,8 @@ impl<
             None,
             false,
         );
+        #[cfg(feature = "otel")]
+        span.record("gen_ai.prompt.name", prompt.template_name());
         let call = async {
             if self.is_responses_api_enabled() {
                 return self.prompt_via_responses_api(prompt).await;

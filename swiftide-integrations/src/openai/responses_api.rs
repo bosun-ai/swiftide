@@ -677,11 +677,27 @@ fn format_response_error(error: &async_openai::types::responses::ResponseError) 
     }
 }
 
+#[cfg(feature = "otel")]
+fn record_response(response: &Response) {
+    use async_openai::types::responses::ServiceTierResponses as Tier;
+    let tier = response.service_tier.as_ref().map(|t| match t {
+        Tier::Auto => "auto",
+        Tier::Default => "default",
+        Tier::Flex => "flex",
+        Tier::Scale => "scale",
+        Tier::Priority => "priority",
+        Tier::Fast => "fast",
+        Tier::Ultrafast => "ultrafast",
+    });
+    swiftide_otel::telemetry::current_model()
+        .record("gen_ai.response.id", &response.id)
+        .record("gen_ai.response.model", &response.model)
+        .record("openai.response.service_tier", tier);
+}
+
 pub(super) fn response_to_chat_completion(response: Response) -> LmResult<ChatCompletionResponse> {
     #[cfg(feature = "otel")]
-    tracing::Span::current()
-        .record("gen_ai.response.id", &response.id)
-        .record("gen_ai.response.model", &response.model);
+    record_response(&response);
     let Response {
         status,
         error,
@@ -712,6 +728,8 @@ pub(super) fn metadata_to_chat_completion(
     metadata: Response,
     accumulator: &mut ChatCompletionResponse,
 ) -> LmResult<()> {
+    #[cfg(feature = "otel")]
+    record_response(&metadata);
     if let Some(usage) = metadata.usage.as_ref() {
         accumulator.usage = Some(Usage::from(usage));
     }

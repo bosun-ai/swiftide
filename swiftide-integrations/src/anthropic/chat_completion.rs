@@ -40,6 +40,8 @@ impl ChatCompletion for Anthropic {
                 .await
                 .map_err(LanguageModelError::permanent)?;
 
+            #[cfg(feature = "otel")]
+            record_response(&response);
             let mut message = None;
             let mut tool_calls = Vec::new();
             for content in response.content.into_iter().flatten() {
@@ -225,6 +227,10 @@ fn append_delta_from_chunk(chunk: &MessagesStreamEvent, response: &mut ChatCompl
             usage: Some(usage), ..
         } => merge_cumulative_usage(response, usage),
         MessagesStreamEvent::MessageStart { message, usage } => {
+            #[cfg(feature = "otel")]
+            swiftide_otel::telemetry::current_model()
+                .record("gen_ai.response.id", &message.id)
+                .record("gen_ai.response.model", &message.model);
             if let Some(usage) = usage {
                 merge_cumulative_usage(response, usage);
             }
@@ -298,10 +304,29 @@ impl Anthropic {
                 .tool_choice(ToolChoice::Auto);
         }
 
-        anthropic_request
+        let request = anthropic_request
             .build()
-            .map_err(LanguageModelError::permanent)
+            .map_err(LanguageModelError::permanent)?;
+        #[cfg(feature = "otel")]
+        record_request(&request);
+        Ok(request)
     }
+}
+
+#[cfg(feature = "otel")]
+pub(super) fn record_request(request: &CreateMessagesRequest) {
+    tracing::Span::current()
+        .record("gen_ai.request.max_tokens", request.max_tokens)
+        .record("gen_ai.request.top_k", request.top_k)
+        .record("gen_ai.request.top_p", request.top_p)
+        .record("gen_ai.request.temperature", request.temperature);
+}
+
+#[cfg(feature = "otel")]
+pub(super) fn record_response(response: &async_anthropic::types::CreateMessagesResponse) {
+    tracing::Span::current()
+        .record("gen_ai.response.id", response.id.as_deref())
+        .record("gen_ai.response.model", response.model.as_deref());
 }
 
 fn messages_to_anthropic<'a>(

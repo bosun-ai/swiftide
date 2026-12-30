@@ -242,6 +242,18 @@ fn nested_agent_calls_are_counted_once_by_their_immediate_owner() {
     });
     meters.force_flush().unwrap();
     let data = metrics.get_finished_metrics().unwrap();
+    let duration = data
+        .iter()
+        .flat_map(opentelemetry_sdk::metrics::data::ResourceMetrics::scope_metrics)
+        .flat_map(opentelemetry_sdk::metrics::data::ScopeMetrics::metrics)
+        .find(|m| m.name() == "gen_ai.invoke_agent.duration")
+        .unwrap();
+    let AggregatedMetrics::F64(MetricData::Histogram(hist)) = duration.data() else {
+        panic!("expected agent duration histogram")
+    };
+    let point = hist.data_points().next().unwrap();
+    assert_eq!(point.bounds().next(), Some(0.1));
+    assert_eq!(point.bounds().last(), Some(86400.0));
     for (name, owner) in [
         ("gen_ai.invoke_agent.inference_calls", "outer"),
         ("gen_ai.invoke_agent.tool_calls", "inner"),
@@ -416,5 +428,112 @@ async fn model_called_from_a_stream_callback_owns_its_usage() {
             .map(|a| &a.value)
             .collect();
         assert_eq!(counts, [&Value::I64(expected)]);
+    }
+}
+
+#[test]
+fn known_audio_is_split_out_of_usage_without_changing_token_totals() {
+    use opentelemetry_sdk::metrics::data::{
+        AggregatedMetrics, MetricData, ResourceMetrics, ScopeMetrics,
+    };
+    use swiftide_core::chat_completion::{
+        CompletionTokensDetails, PromptTokensDetails, UsageDetails,
+    };
+    let metrics = InMemoryMetricExporter::default();
+    let meters = SdkMeterProvider::builder()
+        .with_periodic_exporter(metrics.clone())
+        .build();
+    let subscriber = tracing_subscriber::registry().with(GenAiMetrics::new(&meters.meter("test")));
+    tracing::subscriber::with_default(subscriber, || {
+        let span = telemetry::model_span("openai", Some("audio"), None, false);
+        telemetry::usage(
+            &span,
+            &Usage {
+                prompt_tokens: 12,
+                completion_tokens: 5,
+                total_tokens: 17,
+                details: Some(UsageDetails {
+                    prompt_tokens_details: Some(PromptTokensDetails {
+                        audio_tokens: Some(7),
+                        ..Default::default()
+                    }),
+                    completion_tokens_details: Some(CompletionTokensDetails {
+                        audio_tokens: Some(2),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
+            },
+        );
+    });
+    meters.force_flush().unwrap();
+    let data = metrics.get_finished_metrics().unwrap();
+    for (name, audio, unknown) in [
+        ("gen_ai.client.inference.usage.input_tokens", 7, 5),
+        ("gen_ai.client.inference.usage.output_tokens", 2, 3),
+    ] {
+        let metric = data
+            .iter()
+            .flat_map(ResourceMetrics::scope_metrics)
+            .flat_map(ScopeMetrics::metrics)
+            .find(|m| m.name() == name)
+            .unwrap();
+        let AggregatedMetrics::U64(MetricData::Sum(sum)) = metric.data() else {
+            panic!("expected a usage counter")
+        };
+        assert_eq!(sum.data_points().count(), 2);
+        for (modality, expected) in [("audio", audio), ("unknown", unknown)] {
+            let point = sum
+                .data_points()
+                .find(|p| {
+                    p.attributes().any(|a| {
+                        a.key.as_str() == "gen_ai.token.modality" && a.value.as_str() == modality
+                    })
+                })
+                .unwrap();
+            assert_eq!(point.value(), expected);
+        }
+    }
+}
+
+#[test]
+fn one_mcp_tool_execution_contributes_once_to_both_durations() {
+    use opentelemetry_sdk::metrics::data::{
+        AggregatedMetrics, MetricData, ResourceMetrics, ScopeMetrics,
+    };
+    let metrics = InMemoryMetricExporter::default();
+    let meters = SdkMeterProvider::builder()
+        .with_periodic_exporter(metrics.clone())
+        .build();
+    let subscriber = tracing_subscriber::registry().with(GenAiMetrics::new(&meters.meter("test")));
+    tracing::subscriber::with_default(subscriber, || {
+        let span = tracing::info_span!(target:"swiftide::gen_ai","tool",
+            gen_ai.operation.name="execute_tool",gen_ai.agent.name="billing",
+            gen_ai.tool.name="invoice",gen_ai.tool.call.id="private-id",mcp.method.name=tracing::field::Empty);
+        span.record("mcp.method.name", "tools/call");
+    });
+    meters.force_flush().unwrap();
+    let data = metrics.get_finished_metrics().unwrap();
+    for (name, dimension) in [
+        ("gen_ai.execute_tool.duration", "gen_ai.agent.name"),
+        ("mcp.client.operation.duration", "mcp.method.name"),
+    ] {
+        let metric = data
+            .iter()
+            .flat_map(ResourceMetrics::scope_metrics)
+            .flat_map(ScopeMetrics::metrics)
+            .find(|m| m.name() == name)
+            .unwrap();
+        let AggregatedMetrics::F64(MetricData::Histogram(histogram)) = metric.data() else {
+            panic!("expected duration histogram")
+        };
+        let point = histogram.data_points().next().unwrap();
+        assert_eq!(point.count(), 1);
+        assert!(point.attributes().any(|a| a.key.as_str() == dimension));
+        assert!(
+            point
+                .attributes()
+                .all(|a| a.key.as_str() != "gen_ai.tool.call.id")
+        );
     }
 }

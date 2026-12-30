@@ -78,19 +78,33 @@ impl<H: Service<RoleClient>> McpClient<H> {
         name: impl Into<String>,
         arguments: Option<JsonObject>,
     ) -> Result<CallToolResult> {
+        let name = name.into();
+        self.send_tool_call(
+            #[cfg(feature = "otel")]
+            super::request_span("tools/call", Some(&name)),
+            name,
+            arguments,
+        )
+        .await
+    }
+
+    async fn send_tool_call(
+        &self,
+        #[cfg(feature = "otel")] span: tracing::Span,
+        name: String,
+        arguments: Option<JsonObject>,
+    ) -> Result<CallToolResult> {
         ensure!(
             self.supports(|caps| caps.tools.is_some()),
             "Server does not support tools"
         );
-        let mut params = CallToolRequestParams::new(name.into());
+        let mut params = CallToolRequestParams::new(name);
         params.arguments = arguments;
-        #[cfg(feature = "otel")]
-        let span = super::request_span("tools/call", Some(&params.name));
         let call = self.service.call_tool(params);
         #[cfg(feature = "otel")]
         let call = call.inspect_ok(|result| {
             if result.is_error == Some(true) {
-                super::record_failure();
+                super::record_failure("tool_error");
             }
         });
         self.request(
@@ -288,7 +302,15 @@ impl<H: Service<RoleClient>> Tool for AgentTool<H> {
                 } else {
                     args
                 };
-                let result = self.client.call_tool(original, arguments).await?;
+                let result = self
+                    .client
+                    .send_tool_call(
+                        #[cfg(feature = "otel")]
+                        super::adapter_span(original),
+                        original.clone(),
+                        arguments,
+                    )
+                    .await?;
                 let failed = result.is_error.unwrap_or_default();
                 let text = render(result);
                 if failed {
