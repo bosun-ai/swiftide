@@ -159,6 +159,28 @@ mod test {
         ";
 
     #[tokio::test]
+    async fn repeated_lists_and_code_fences_keep_chunk_boundaries() {
+        let input = "# Heading\n\n- first\n- second\n\n```rust\nfn main() {}\n```\n\n".repeat(64);
+        let chunks: Vec<_> = ChunkMarkdown::from_max_characters(16)
+            .transform_node(TextNode::new(input))
+            .await
+            .map_ok(|node| node.chunk)
+            .try_collect()
+            .await
+            .unwrap();
+        assert_eq!(
+            chunks,
+            [
+                "# Heading",
+                "- first\n- second",
+                "```rust",
+                "fn main() {}\n```"
+            ]
+            .repeat(64)
+        );
+    }
+
+    #[tokio::test]
     async fn test_transforming_with_max_characters_and_trimming() {
         let chunker = ChunkMarkdown::from_max_characters(40);
 

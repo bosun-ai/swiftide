@@ -154,6 +154,19 @@ mod test {
         ";
 
     #[tokio::test]
+    async fn repeated_unicode_lines_and_crlf_keep_chunk_boundaries() {
+        let input = "Héllo 🌐\r\nnext line\r\n\r\nवाक्य।\n\n\n".repeat(64);
+        let chunks: Vec<_> = ChunkText::from_max_characters(16)
+            .transform_node(TextNode::new(input))
+            .await
+            .map_ok(|node| node.chunk)
+            .try_collect()
+            .await
+            .unwrap();
+        assert_eq!(chunks, ["Héllo 🌐", "next line", "वाक्य।"].repeat(64));
+    }
+
+    #[tokio::test]
     /// Verifies maximum-size chunking trims boundaries and emits the expected paragraphs.
     async fn test_transforming_with_max_characters_and_trimming() {
         let chunker = ChunkText::from_max_characters(40);

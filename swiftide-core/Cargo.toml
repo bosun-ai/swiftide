@@ -34,6 +34,7 @@ schemars = { workspace = true, features = ["derive"] }
 async-openai = { workspace = true, optional = true, features = ["chat-completion-types", "embedding-types", "response-types"] }
 
 tera = { workspace = true }
+md-5 = { version = "0.10.6", default-features = false }
 uuid = { workspace = true, features = ["v4", "v3"] }
 
 pretty_assertions = { workspace = true, optional = true }
