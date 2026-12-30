@@ -146,7 +146,7 @@ impl LegacyToolbox {
 
 #[async_trait]
 impl ToolBox for LegacyToolbox {
-    #[tracing::instrument(skip_all)]
+    #[tracing::instrument(target="swiftide::gen_ai",name="tools/list",skip_all, fields(otel.kind="client",mcp.method.name="tools/list"))]
     async fn available_tools(&self) -> Result<Vec<Box<dyn Tool>>> {
         let Some(service) = &*self.service.read().await else {
             anyhow::bail!("No service available");
@@ -255,6 +255,7 @@ struct McpTool {
 
 #[async_trait]
 impl Tool for McpTool {
+    #[tracing::instrument(target="swiftide::gen_ai",name="tools/call",skip_all, fields(otel.kind="client",otel.name=%format_args!("tools/call {}",self.server_tool_name),mcp.method.name="tools/call", gen_ai.tool.name=%self.server_tool_name))]
     async fn invoke(
         &self,
         _agent_context: &dyn swiftide_core::AgentContext,

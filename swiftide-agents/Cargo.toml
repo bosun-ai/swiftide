@@ -12,6 +12,7 @@ repository.workspace = true
 homepage.workspace = true
 
 [dependencies]
+swiftide-otel = { path = "../swiftide-otel", version = "0.35", optional = true }
 swiftide-core = { path = "../swiftide-core", version = "0.35" }
 swiftide-tasks = { path = "../swiftide-tasks", version = "0.35" }
 swiftide-indexing = { path = "../swiftide-indexing", version = "0.35" }
@@ -71,6 +72,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 mcp = ["dep:rmcp", "dep:url"]
 mcp-http = ["mcp", "rmcp/transport-streamable-http-client-reqwest", "rmcp/reqwest"]
 json-schema = ["swiftide-core/json-schema"]
+otel = ["dep:swiftide-otel"]
 langfuse = []
 
 [[example]]

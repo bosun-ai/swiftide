@@ -1,3 +1,4 @@
+#![allow(deprecated, reason = "Exercise legacy Langfuse compatibility")]
 //! This is an example of using the langfuse integration with Swiftide.
 //!
 //! Langfuse is a platform for tracking and monitoring LLM usage and performance.

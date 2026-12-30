@@ -73,5 +73,10 @@ pub mod tiktoken;
 #[cfg(feature = "tree-sitter")]
 pub mod treesitter;
 
-#[cfg(any(feature="openai",feature="anthropic",feature="mistral",feature="aws-bedrock"))]
+#[cfg(any(
+    feature = "openai",
+    feature = "anthropic",
+    feature = "mistral",
+    feature = "aws-bedrock"
+))]
 mod telemetry;

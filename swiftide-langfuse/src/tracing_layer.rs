@@ -134,6 +134,7 @@ impl SpanTracker {
 }
 
 #[derive(Clone)]
+#[deprecated(note = "Use swiftide::otel with an application-owned OTLP exporter")]
 pub struct LangfuseLayer {
     pub batch_manager: Box<dyn BatchManagerTrait>,
     pub span_tracker: Arc<Mutex<SpanTracker>>,

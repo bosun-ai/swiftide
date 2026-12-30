@@ -80,7 +80,7 @@ mod tools;
 #[doc(no_inline)]
 pub use rmcp;
 
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Context as _, Result};
 use rmcp::{
     ClientLifecycleMode, ClientServiceExt, RoleClient, Service,
     model::{
@@ -222,17 +222,37 @@ impl<H: Service<RoleClient>> McpClient<H> {
             .is_some_and(|info| check(&info.capabilities))
     }
 
-    async fn request<T>(
+    fn request<T>(
         &self,
+        method: &'static str,
+        operation: impl std::fmt::Display,
         future: impl Future<Output = Result<T, rmcp::ServiceError>>,
-    ) -> Result<T> {
-        ensure!(!self.service.is_closed(), "MCP connection closed");
-        if let Some(timeout) = self.options.timeout {
-            Ok(tokio::time::timeout(timeout, future)
-                .await
-                .context("MCP request timed out")??)
-        } else {
-            Ok(future.await?)
+    ) -> impl Future<Output = Result<T>> {
+        use tracing::{Instrument as _, field::Empty};
+        let span = tracing::info_span!(target: "swiftide::gen_ai", "mcp",
+            otel.kind = "client",
+            otel.name = %operation,
+            mcp.method.name = method,
+            otel.status_code = Empty,
+            error.type = Empty
+        );
+        async move {
+            let result = if self.service.is_closed() {
+                Err(anyhow::anyhow!("MCP connection closed"))
+            } else if let Some(timeout) = self.options.timeout {
+                tokio::time::timeout(timeout, future)
+                    .await
+                    .context("MCP request timed out")
+                    .and_then(|response| response.map_err(Into::into))
+            } else {
+                future.await.map_err(Into::into)
+            };
+            result.inspect_err(|_| {
+                tracing::Span::current()
+                    .record("otel.status_code", "ERROR")
+                    .record("error.type", "mcp_error");
+            })
         }
+        .instrument(span)
     }
 }

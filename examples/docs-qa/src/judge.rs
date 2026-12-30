@@ -149,7 +149,7 @@ impl Judge {
         Self { llm }
     }
 
-    #[tracing::instrument(target="swiftide::gen_ai",name="evaluate",skip_all)]
+    #[tracing::instrument(target = "swiftide::gen_ai", name = "evaluate", skip_all)]
     pub async fn score(&self, answer: &Answer, ground_truth: &str) -> Result<Scores> {
         // ANCHOR: judge
         let contexts = answer.contexts().collect::<Vec<_>>().join("\n---\n");
@@ -165,8 +165,12 @@ impl Judge {
         // ANCHOR_END: judge
         tracing::debug!(?judgement, question = answer.question(), "Judged answer");
 
-        let scores=Scores::from(&judgement);
-        for (name,score) in [("faithfulness",scores.faithfulness.0),("answer_recall",scores.answer_recall.0),("context_recall",scores.context_recall.0)]{
+        let scores = Scores::from(&judgement);
+        for (name, score) in [
+            ("faithfulness", scores.faithfulness.0),
+            ("answer_recall", scores.answer_recall.0),
+            ("context_recall", scores.context_recall.0),
+        ] {
             tracing::event!(name:"gen_ai.evaluation.result",target:"swiftide::events",tracing::Level::INFO,gen_ai.evaluation.name=name,gen_ai.evaluation.score.value=score);
         }
         Ok(scores)

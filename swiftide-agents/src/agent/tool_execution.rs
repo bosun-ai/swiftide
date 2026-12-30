@@ -217,10 +217,15 @@ impl ToolResult {
                 (message, failure)
             }
         };
-        if failure.is_some() || matches!(message, ToolOutput::Fail(_) | ToolOutput::AgentFailed(_)) {
-            self.span.record("error.type","tool_error").record("otel.status_code","ERROR");
+        if failure.is_some() || matches!(message, ToolOutput::Fail(_) | ToolOutput::AgentFailed(_))
+        {
+            self.span
+                .record("error.type", "tool_error")
+                .record("otel.status_code", "ERROR");
         }
-        if message.is_feedback_required() { self.span.record("swiftide.approval_required",true); }
+        if message.is_feedback_required() {
+            self.span.record("swiftide.approval_required", true);
+        }
         self.span.in_scope(|| trace_tool_output(call, &message));
         (message, failure)
     }
@@ -328,11 +333,16 @@ impl ToolExecution {
             tracing::warn!("Tool {} not found", tool_call.name());
         }
 
-        let tool_span =
-            tracing::info_span!(target:"swiftide::gen_ai", "tool", otel.name = %format_args!("execute_tool {}",tool_call.name()),gen_ai.operation.name="execute_tool", gen_ai.tool.name=tool_call.name(), gen_ai.tool.call.id=tool_call.id(), otel.status_code=tracing::field::Empty, error.type=tracing::field::Empty, swiftide.approval_required=tracing::field::Empty)
-                .or_current();
-
-        let span = tool_span.clone();
+        let span = tracing::info_span!(target: "swiftide::gen_ai", "tool",
+            otel.name = %format_args!("execute_tool {}",tool_call.name()),
+            gen_ai.operation.name = "execute_tool",
+            gen_ai.tool.name = tool_call.name(),
+            gen_ai.tool.call.id = tool_call.id(),
+            otel.status_code = tracing::field::Empty,
+            error.type = tracing::field::Empty,
+            swiftide.approval_required = tracing::field::Empty
+        );
+        let tool_span = span.clone().or_current();
         let handle = tokio::spawn(
             async move {
                 let output = match tool {
@@ -407,11 +417,9 @@ fn trace_tool_output(tool_call: &ToolCall, output: &ToolOutput) {
             tool_name = tool_call.name(),
         );
     } else {
-        debug!(
-            output = %output,
-            tool_name = tool_call.name(),
-            "Completed tool call"
-        );
+        #[cfg(feature = "otel")]
+        swiftide_otel::tool_details(tool_call.name(), tool_call.args(), output.as_text());
+        debug!(tool_name = tool_call.name(), "Completed tool call");
     }
 }
 

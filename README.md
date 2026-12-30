@@ -67,7 +67,7 @@ pipelines for RAG.
 - Bring tools from local Rust functions, custom `Tool` implementations, or MCP servers.
 - Stream large indexing and retrieval workloads through loaders, transformers, embedders, caches,
   and storage backends.
-- Trace agent, task, and pipeline execution with `tracing`, metrics, and Langfuse support.
+- Trace agent, task, and pipeline execution with `tracing`, metrics, and [OpenTelemetry](examples/observability/README.md).
 
 The core primitives provide the shared interaction model. Around them, use pipelines for data
 flows, agents for tool loops, and tasks for graphs of typed hand-offs.
@@ -408,7 +408,7 @@ Swiftide integrations are feature-gated so application builds stay intentional.
 | Storage and retrieval | Qdrant, Redis, LanceDB, PgVector, DuckDB, Redb |
 | Loading data | Files, scraping, Fluvio, Kafka, Parquet, executor-backed file streams |
 | Code and text processing | Markdown, text splitting, tree-sitter code chunking and metadata |
-| Observability | `tracing`, metrics, Langfuse |
+| Observability | `tracing`, metrics, OpenTelemetry, Langfuse (deprecated) |
 
 ## Examples
 
@@ -432,7 +432,7 @@ The [`examples`](https://github.com/bosun-ai/swiftide/tree/master/examples) has 
   [`responses_api.rs`](https://github.com/bosun-ai/swiftide/blob/master/examples/responses_api.rs),
   [`responses_api_reasoning.rs`](https://github.com/bosun-ai/swiftide/blob/master/examples/responses_api_reasoning.rs),
   [`aws_bedrock_agent.rs`](https://github.com/bosun-ai/swiftide/blob/master/examples/aws_bedrock_agent.rs),
-  [`langfuse.rs`](https://github.com/bosun-ai/swiftide/blob/master/examples/langfuse.rs)
+  [OpenTelemetry setup](https://github.com/bosun-ai/swiftide/blob/master/examples/observability/README.md)
 
 More background is available on the [Bosun blog](https://blog.bosun.ai/), including posts about
 tasks, streaming agents, human-in-the-loop flows, and Rust performance for AI tools.

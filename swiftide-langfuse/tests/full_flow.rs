@@ -1,3 +1,4 @@
+#![allow(deprecated, reason = "Exercise legacy Langfuse compatibility")]
 use std::sync::{Arc, Mutex};
 
 use reqwest::Client;

@@ -208,53 +208,101 @@ impl ChatCompletion for AwsBedrock {
         tracing::instrument(skip_all, fields(langfuse.type = "GENERATION"))
     )]
     async fn complete_stream(&self, request: &ChatCompletionRequest<'_>) -> ChatCompletionStream {
-        let span = swiftide_core::telemetry::model_span("aws.bedrock", self.prompt_model().ok(), None, true);
+        let span = swiftide_core::telemetry::model_span(
+            "aws.bedrock",
+            self.prompt_model().ok(),
+            None,
+            true,
+        );
         swiftide_core::telemetry::stream(span, async {
-        let model = match self.prompt_model() {
-            Ok(model) => model.to_string(),
-            Err(error) => return error.into(),
-        };
-        #[cfg(feature = "langfuse")]
-        let fallback_tracking_request = Some(json!({
-            "model": model,
-            "messages": request.messages(),
-            "tools_spec": request.tools_spec(),
-        }));
-        #[cfg(not(feature = "langfuse"))]
-        let fallback_tracking_request: Option<serde_json::Value> = None;
-
-        let (messages, system, inference_config, tool_config) =
-            match build_converse_input(request, &self.default_options) {
-                Ok(parts) => parts,
-                Err(error) => {
-                    Self::track_failure(
-                        &model,
-                        fallback_tracking_request.as_ref(),
-                        None::<&serde_json::Value>,
-                        &error,
-                    );
-                    return error.into();
-                }
+            let model = match self.prompt_model() {
+                Ok(model) => model.to_string(),
+                Err(error) => return error.into(),
             };
-        let additional_model_request_fields =
-            match super::additional_model_request_fields_from_options(&model, &self.default_options)
+            #[cfg(feature = "langfuse")]
+            let fallback_tracking_request = Some(json!({
+                "model": model,
+                "messages": request.messages(),
+                "tools_spec": request.tools_spec(),
+            }));
+            #[cfg(not(feature = "langfuse"))]
+            let fallback_tracking_request: Option<serde_json::Value> = None;
+
+            let (messages, system, inference_config, tool_config) =
+                match build_converse_input(request, &self.default_options) {
+                    Ok(parts) => parts,
+                    Err(error) => {
+                        Self::track_failure(
+                            &model,
+                            fallback_tracking_request.as_ref(),
+                            None::<&serde_json::Value>,
+                            &error,
+                        );
+                        return error.into();
+                    }
+                };
+            let additional_model_request_fields =
+                match super::additional_model_request_fields_from_options(
+                    &model,
+                    &self.default_options,
+                ) {
+                    Ok(fields) => fields,
+                    Err(error) => {
+                        #[cfg(feature = "langfuse")]
+                        let tracking_request = Some(tracking_request_from_converse_parts(
+                            &model,
+                            &messages,
+                            system.as_deref(),
+                            inference_config.as_ref(),
+                            tool_config.as_ref(),
+                            None,
+                            self.default_options
+                                .additional_model_response_field_paths
+                                .as_deref(),
+                        ));
+                        #[cfg(not(feature = "langfuse"))]
+                        let tracking_request: Option<serde_json::Value> = None;
+                        Self::track_failure(
+                            &model,
+                            tracking_request.as_ref(),
+                            None::<&serde_json::Value>,
+                            &error,
+                        );
+                        return error.into();
+                    }
+                };
+            #[cfg(feature = "langfuse")]
+            let tracking_request = Some(tracking_request_from_converse_parts(
+                &model,
+                &messages,
+                system.as_deref(),
+                inference_config.as_ref(),
+                tool_config.as_ref(),
+                additional_model_request_fields.as_ref(),
+                self.default_options
+                    .additional_model_response_field_paths
+                    .as_deref(),
+            ));
+            #[cfg(not(feature = "langfuse"))]
+            let tracking_request: Option<serde_json::Value> = None;
+
+            let stream_output = match self
+                .client
+                .converse_stream(
+                    &model,
+                    messages,
+                    system,
+                    inference_config,
+                    tool_config,
+                    additional_model_request_fields,
+                    self.default_options
+                        .additional_model_response_field_paths
+                        .clone(),
+                )
+                .await
             {
-                Ok(fields) => fields,
+                Ok(stream_output) => stream_output,
                 Err(error) => {
-                    #[cfg(feature = "langfuse")]
-                    let tracking_request = Some(tracking_request_from_converse_parts(
-                        &model,
-                        &messages,
-                        system.as_deref(),
-                        inference_config.as_ref(),
-                        tool_config.as_ref(),
-                        None,
-                        self.default_options
-                            .additional_model_response_field_paths
-                            .as_deref(),
-                    ));
-                    #[cfg(not(feature = "langfuse"))]
-                    let tracking_request: Option<serde_json::Value> = None;
                     Self::track_failure(
                         &model,
                         tracking_request.as_ref(),
@@ -264,106 +312,123 @@ impl ChatCompletion for AwsBedrock {
                     return error.into();
                 }
             };
-        #[cfg(feature = "langfuse")]
-        let tracking_request = Some(tracking_request_from_converse_parts(
-            &model,
-            &messages,
-            system.as_deref(),
-            inference_config.as_ref(),
-            tool_config.as_ref(),
-            additional_model_request_fields.as_ref(),
-            self.default_options
-                .additional_model_response_field_paths
-                .as_deref(),
-        ));
-        #[cfg(not(feature = "langfuse"))]
-        let tracking_request: Option<serde_json::Value> = None;
 
-        let stream_output = match self
-            .client
-            .converse_stream(
-                &model,
-                messages,
-                system,
-                inference_config,
-                tool_config,
-                additional_model_request_fields,
-                self.default_options
-                    .additional_model_response_field_paths
-                    .clone(),
-            )
-            .await
-        {
-            Ok(stream_output) => stream_output,
-            Err(error) => {
-                Self::track_failure(
-                    &model,
-                    tracking_request.as_ref(),
-                    None::<&serde_json::Value>,
-                    &error,
-                );
-                return error.into();
-            }
-        };
+            let self_for_stream = self.clone();
 
-        let self_for_stream = self.clone();
-
-        let event_stream = stream_output.stream;
-        let stream = stream::unfold(
-            (
-                event_stream,
-                ChatCompletionResponse::default(),
-                None::<StopReason>,
-                false,
-                model,
-                tracking_request,
-            ),
-            move |(
-                mut event_stream,
-                mut response,
-                mut stop_reason,
-                finished,
-                model,
-                tracking_request,
-            )| {
-                let self_for_stream = self_for_stream.clone();
-                async move {
-                    if finished {
-                        return None;
-                    }
-
-                    match event_stream.recv().await {
-                        Ok(Some(event)) => {
-                            apply_stream_event(&event, &mut response, &mut stop_reason);
-                            Some((
-                                Ok(response.clone()),
-                                (
-                                    event_stream,
-                                    response,
-                                    stop_reason,
-                                    false,
-                                    model,
-                                    tracking_request,
-                                ),
-                            ))
+            let event_stream = stream_output.stream;
+            let stream = stream::unfold(
+                (
+                    event_stream,
+                    ChatCompletionResponse::default(),
+                    None::<StopReason>,
+                    false,
+                    model,
+                    tracking_request,
+                ),
+                move |(
+                    mut event_stream,
+                    mut response,
+                    mut stop_reason,
+                    finished,
+                    model,
+                    tracking_request,
+                )| {
+                    let self_for_stream = self_for_stream.clone();
+                    async move {
+                        if finished {
+                            return None;
                         }
-                        Ok(None) => {
-                            if let Some(error) = super::context_length_exceeded_if_empty(
-                                response.message.is_some(),
-                                response.tool_calls.is_some(),
-                                response
-                                    .reasoning
-                                    .as_ref()
-                                    .is_some_and(|reasoning| !reasoning.is_empty()),
-                                stop_reason.as_ref(),
-                            ) {
+
+                        match event_stream.recv().await {
+                            Ok(Some(event)) => {
+                                apply_stream_event(&event, &mut response, &mut stop_reason);
+                                Some((
+                                    Ok(response.clone()),
+                                    (
+                                        event_stream,
+                                        response,
+                                        stop_reason,
+                                        false,
+                                        model,
+                                        tracking_request,
+                                    ),
+                                ))
+                            }
+                            Ok(None) => {
+                                if let Some(error) = super::context_length_exceeded_if_empty(
+                                    response.message.is_some(),
+                                    response.tool_calls.is_some(),
+                                    response
+                                        .reasoning
+                                        .as_ref()
+                                        .is_some_and(|reasoning| !reasoning.is_empty()),
+                                    stop_reason.as_ref(),
+                                ) {
+                                    Self::track_failure(
+                                        &model,
+                                        tracking_request.as_ref(),
+                                        Some(&response),
+                                        &error,
+                                    );
+                                    return Some((
+                                        Err(error),
+                                        (
+                                            event_stream,
+                                            response,
+                                            stop_reason,
+                                            true,
+                                            model,
+                                            tracking_request,
+                                        ),
+                                    ));
+                                }
+
+                                if let Err(error) = self_for_stream
+                                    .track_completion(
+                                        &model,
+                                        response.usage.as_ref(),
+                                        tracking_request.as_ref(),
+                                        Some(&response),
+                                    )
+                                    .await
+                                {
+                                    return Some((
+                                        Err(error),
+                                        (
+                                            event_stream,
+                                            response,
+                                            stop_reason,
+                                            true,
+                                            model,
+                                            tracking_request,
+                                        ),
+                                    ));
+                                }
+
+                                Some((
+                                    Ok(response.clone()),
+                                    (
+                                        event_stream,
+                                        response,
+                                        stop_reason,
+                                        true,
+                                        model,
+                                        tracking_request,
+                                    ),
+                                ))
+                            }
+                            Err(error) => {
+                                let error =
+                                    super::converse_stream_output_error_to_language_model_error(
+                                        error,
+                                    );
                                 Self::track_failure(
                                     &model,
                                     tracking_request.as_ref(),
                                     Some(&response),
                                     &error,
                                 );
-                                return Some((
+                                Some((
                                     Err(error),
                                     (
                                         event_stream,
@@ -373,77 +438,22 @@ impl ChatCompletion for AwsBedrock {
                                         model,
                                         tracking_request,
                                     ),
-                                ));
+                                ))
                             }
-
-                            if let Err(error) = self_for_stream
-                                .track_completion(
-                                    &model,
-                                    response.usage.as_ref(),
-                                    tracking_request.as_ref(),
-                                    Some(&response),
-                                )
-                                .await
-                            {
-                                return Some((
-                                    Err(error),
-                                    (
-                                        event_stream,
-                                        response,
-                                        stop_reason,
-                                        true,
-                                        model,
-                                        tracking_request,
-                                    ),
-                                ));
-                            }
-
-                            Some((
-                                Ok(response.clone()),
-                                (
-                                    event_stream,
-                                    response,
-                                    stop_reason,
-                                    true,
-                                    model,
-                                    tracking_request,
-                                ),
-                            ))
-                        }
-                        Err(error) => {
-                            let error =
-                                super::converse_stream_output_error_to_language_model_error(error);
-                            Self::track_failure(
-                                &model,
-                                tracking_request.as_ref(),
-                                Some(&response),
-                                &error,
-                            );
-                            Some((
-                                Err(error),
-                                (
-                                    event_stream,
-                                    response,
-                                    stop_reason,
-                                    true,
-                                    model,
-                                    tracking_request,
-                                ),
-                            ))
                         }
                     }
-                }
-            },
-        );
+                },
+            );
 
-        let span = if cfg!(feature = "langfuse") {
-            tracing::info_span!("stream", langfuse.type = "GENERATION")
-        } else {
-            tracing::info_span!("stream")
-        };
+            let span = if cfg!(feature = "langfuse") {
+                tracing::info_span!("stream", langfuse.type = "GENERATION")
+            } else {
+                tracing::info_span!("stream")
+            };
 
-        Box::pin(Instrument::instrument(stream, span))
-        }).await
+            Box::pin(Instrument::instrument(stream, span)) as ChatCompletionStream
+        })
+        .await
     }
 }
 

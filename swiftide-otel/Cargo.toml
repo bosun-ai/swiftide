@@ -2,6 +2,11 @@
 name = "swiftide-otel"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+homepage.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "OpenTelemetry subscriber support for Swiftide"
@@ -20,3 +25,7 @@ opentelemetry_sdk = { version = "0.32", features = ["testing"] }
 swiftide-core = { path = "../swiftide-core" }
 tokio.workspace = true
 futures-util.workspace = true
+
+[[bench]]
+name = "operations"
+harness = false
