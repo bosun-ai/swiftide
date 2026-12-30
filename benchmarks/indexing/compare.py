@@ -41,15 +41,38 @@ def compare(value, reference, limit, *, heap=False):
     return f"{delta:+.1f}%" + (" ⚠" if exceeded else ""), exceeded
 
 
-def report(root, heap, budgets, timings, environment):
+LABELS = {"time": "Median time", "allocations": "Allocations", "bytes": "Allocated", "peak": "Peak heap"}
+
+
+def display(metric, value):
+    if metric == "time":
+        return f"{value / 1000:,.2f} µs"
+    return f"{value:,}" + ("" if metric == "allocations" else " B")
+
+
+def highlights(changes, source):
+    print("## Indexing performance\n")
+    print(f"Heap vs reviewed Git budgets. {source}\n")
+    if not changes:
+        print("No changes beyond the advisory thresholds.\n")
+        return
+    print("| Workload | Metric | Reference | Current | Change |")
+    print("|---|---|---:|---:|---:|")
+    # Keep every warning visible, then show the largest savings.
+    for index, (saving, _, _, row) in enumerate(sorted(changes)):
+        if saving and index >= 8:
+            break
+        print(row)
+    print("\n🟢 Lower is better · 🔴 Above the advisory limit\n")
+
+
+def report(root, heap, budgets, timings, environment, source="Timing vs five compatible master runs."):
     if not budgets or heap.keys() != budgets.keys():
         raise ValueError("Heap scenarios differ from the reviewed set")
     rows = []
     regressions = []
-    print("## Indexing performance\n")
-    print("Timing vs five compatible master runs. Heap vs Git budgets. ⚠ exceeds a proposed limit.\n")
-    print("| Workload | Median µs | Throughput | Allocations | Total B | Peak B | B/input unit |")
-    print("|---|---:|---:|---:|---:|---:|---:|")
+    changes = []
+    details = []
     for name in sorted(set(heap) | {"index_parallel"}):
         folder = root / name / "run" / "new"
         ns = json.loads((folder / "estimates.json").read_text())["median"]["point_estimate"]
@@ -69,6 +92,12 @@ def report(root, heap, budgets, timings, environment):
             delta, exceeded = compare(value, reference, limit, heap=metric != "time")
             if exceeded:
                 regressions.append(key)
+            if reference is not None and (exceeded or value * 100 < reference * (100 - limit)):
+                color = "🔴" if exceeded else "🟢"
+                magnitude = abs(value / reference - 1) if reference else math.inf
+                row = (f"| `{name}` | {LABELS[metric]} | {display(metric, reference)} | "
+                       f"{display(metric, value)} | {color} **{delta.removesuffix(' ⚠')}** |")
+                changes.append((not exceeded, not name.startswith("index_"), -magnitude, row))
             rows.append(dict(name=key, unit=UNITS[metric], value=value, extra=environment))
             if metric == "time":
                 cells.append(f"{ns / 1000:,.2f} ({delta})")
@@ -82,13 +111,21 @@ def report(root, heap, budgets, timings, environment):
             else:
                 cells.append(f"{value:,} ({delta})")
         cells.append(f"{heap[name]['bytes'] / size:.2f}" if name in heap else "—")
-        print("| " + " | ".join(cells) + " |")
+        details.append("| " + " | ".join(cells) + " |")
+    highlights(changes, source)
+    print("<details><summary>All timings and heap measurements</summary>\n")
+    print("⚠ Above the advisory limit. **new** means no compatible timing reference.\n")
+    print("| Workload | Median µs | Throughput | Allocations | Total B | Peak B | B/input unit |")
+    print("|---|---:|---:|---:|---:|---:|---:|")
+    print(*details, sep="\n")
+    print(f"\n{environment}\n\n</details>")
     return rows, regressions
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--history", type=Path)
+    parser.add_argument("--base", type=Path, help="Compatible indexing.json from the PR base")
     parser.add_argument("--heap", type=Path, default=Path("target/heap.json"))
     parser.add_argument("--criterion", type=Path, default=Path("target/criterion"))
     parser.add_argument("--output", type=Path, default=Path("target/indexing.json"))
@@ -98,10 +135,16 @@ def main():
                             subprocess.check_output(["rustc", "-V"], text=True).strip(),
                             "release, 20 samples, warmup 1s, measurement 2s"])
     timings = history(args.history.read_text(), environment) if args.history else {}
+    source = "Timing vs the median of five compatible master runs."
+    if not timings and args.base:
+        timings = {row["name"]: row["value"] for row in json.loads(args.base.read_text())
+                   if row["name"].endswith("/time") and row["extra"] == environment}
+        source = "Timing vs one compatible PR base run while master history builds."
+    if not timings:
+        source = "Timing comparison pending five compatible master runs."
     rows, regressions = report(args.criterion, json.loads(args.heap.read_text()),
-                               json.loads(BUDGETS.read_text()), timings, environment)
+                               json.loads(BUDGETS.read_text()), timings, environment, source)
     args.output.write_text(json.dumps(rows, indent=2))
-    print(f"\n{environment}. New timing rows need five matching runs.")
     if args.enforce and regressions:
         raise SystemExit("Over limit: " + ", ".join(regressions))
 
