@@ -5,10 +5,12 @@ pub(super) mod delphi;
 pub mod ruby {
     use crate::treesitter::syntax::{Queries, TreeSitter};
 
-    pub(in crate::treesitter) const SUPPORT: TreeSitter = TreeSitter {
+    static QUERIES: Queries = Queries::new(DEFS, REFS);
+
+    pub(in crate::treesitter) static SUPPORT: TreeSitter = TreeSitter {
         grammar: || tree_sitter_ruby::LANGUAGE.into(),
         extensions: &["rb"],
-        queries: Some(Queries::new(DEFS, REFS)),
+        queries: Some(&QUERIES),
         omit: Some(|node, _| {
             node.kind() == "body_statement" && node.parent().is_some_and(|p| p.kind() == "method")
         }),
@@ -72,10 +74,12 @@ pub mod ruby {
 pub mod python {
     use crate::treesitter::syntax::{Queries, TreeSitter};
 
-    pub(in crate::treesitter) const SUPPORT: TreeSitter = TreeSitter {
+    static QUERIES: Queries = Queries::new(DEFS, REFS);
+
+    pub(in crate::treesitter) static SUPPORT: TreeSitter = TreeSitter {
         grammar: || tree_sitter_python::LANGUAGE.into(),
         extensions: &["py"],
-        queries: Some(Queries::new(DEFS, REFS)),
+        queries: Some(&QUERIES),
         omit: Some(|node, _| {
             node.kind() == "block"
                 && node
@@ -111,10 +115,12 @@ pub mod python {
 pub mod typescript {
     use crate::treesitter::syntax::{Queries, TreeSitter};
 
-    pub(in crate::treesitter) const SUPPORT: TreeSitter = TreeSitter {
+    static QUERIES: Queries = Queries::new(DEFS, REFS);
+
+    pub(in crate::treesitter) static SUPPORT: TreeSitter = TreeSitter {
         grammar: || tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
         extensions: &["ts", "tsx", "js", "jsx"],
-        queries: Some(Queries::new(DEFS, REFS)),
+        queries: Some(&QUERIES),
         omit: Some(|node, _| node.kind() == "statement_block"),
     };
 
@@ -203,10 +209,12 @@ pub mod typescript {
 pub mod javascript {
     use crate::treesitter::syntax::{Queries, TreeSitter};
 
-    pub(in crate::treesitter) const SUPPORT: TreeSitter = TreeSitter {
+    static QUERIES: Queries = Queries::new(DEFS, REFS);
+
+    pub(in crate::treesitter) static SUPPORT: TreeSitter = TreeSitter {
         grammar: || tree_sitter_javascript::LANGUAGE.into(),
         extensions: &["js", "jsx"],
-        queries: Some(Queries::new(DEFS, REFS)),
+        queries: Some(&QUERIES),
         omit: Some(|node, _| node.kind() == "statement_block"),
     };
 
@@ -300,10 +308,12 @@ pub mod javascript {
 pub mod rust {
     use crate::treesitter::syntax::{Queries, TreeSitter};
 
-    pub(in crate::treesitter) const SUPPORT: TreeSitter = TreeSitter {
+    static QUERIES: Queries = Queries::new(DEFS, REFS);
+
+    pub(in crate::treesitter) static SUPPORT: TreeSitter = TreeSitter {
         grammar: || tree_sitter_rust::LANGUAGE.into(),
         extensions: &["rs"],
-        queries: Some(Queries::new(DEFS, REFS)),
+        queries: Some(&QUERIES),
         omit: Some(|node, _| node.kind() == "block"),
     };
 
@@ -354,10 +364,12 @@ pub mod rust {
 pub mod java {
     use crate::treesitter::syntax::{Queries, TreeSitter};
 
-    pub(in crate::treesitter) const SUPPORT: TreeSitter = TreeSitter {
+    static QUERIES: Queries = Queries::new(DEFS, REFS);
+
+    pub(in crate::treesitter) static SUPPORT: TreeSitter = TreeSitter {
         grammar: || tree_sitter_java::LANGUAGE.into(),
         extensions: &["java"],
-        queries: Some(Queries::new(DEFS, REFS)),
+        queries: Some(&QUERIES),
         omit: Some(|node, _| node.kind() == "block"),
     };
 
@@ -390,10 +402,12 @@ pub mod java {
 pub mod go {
     use crate::treesitter::syntax::{Queries, TreeSitter};
 
-    pub(in crate::treesitter) const SUPPORT: TreeSitter = TreeSitter {
+    static QUERIES: Queries = Queries::new(DEFS, REFS);
+
+    pub(in crate::treesitter) static SUPPORT: TreeSitter = TreeSitter {
         grammar: || tree_sitter_go::LANGUAGE.into(),
         extensions: &["go"],
-        queries: Some(Queries::new(DEFS, REFS)),
+        queries: Some(&QUERIES),
         omit: None,
     };
 
@@ -436,10 +450,12 @@ pub mod go {
 pub mod solidity {
     use crate::treesitter::syntax::{Queries, TreeSitter};
 
-    pub(in crate::treesitter) const SUPPORT: TreeSitter = TreeSitter {
+    static QUERIES: Queries = Queries::new(DEFS, REFS);
+
+    pub(in crate::treesitter) static SUPPORT: TreeSitter = TreeSitter {
         grammar: || tree_sitter_solidity::LANGUAGE.into(),
         extensions: &["sol"],
-        queries: Some(Queries::new(DEFS, REFS)),
+        queries: Some(&QUERIES),
         omit: None,
     };
 
@@ -488,10 +504,12 @@ pub mod solidity {
 pub mod csharp {
     use crate::treesitter::syntax::{Queries, TreeSitter};
 
-    pub(in crate::treesitter) const SUPPORT: TreeSitter = TreeSitter {
+    static QUERIES: Queries = Queries::new(DEFS, REFS);
+
+    pub(in crate::treesitter) static SUPPORT: TreeSitter = TreeSitter {
         grammar: || tree_sitter_c_sharp::LANGUAGE.into(),
         extensions: &["cs", "csx"],
-        queries: Some(Queries::new(DEFS, REFS)),
+        queries: Some(&QUERIES),
         omit: Some(|node, _| matches!(node.kind(), "block" | "arrow_expression_clause")),
     };
 

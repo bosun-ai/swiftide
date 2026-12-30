@@ -1,9 +1,11 @@
 //! The reusable Tree-sitter parser, queries and outline rules.
-use std::{borrow::Cow, collections::HashSet};
+use std::{borrow::Cow, collections::HashSet, sync::OnceLock};
 
 use anyhow::{Context as _, Result};
 use itertools::Itertools;
-use tree_sitter::{Node, Parser, Query, QueryCursor, StreamingIterator as _, Tree};
+use tree_sitter::{
+    Language, Node, Parser, Query, QueryCursor, QueryError, StreamingIterator as _, Tree,
+};
 
 use super::{
     CodeTree, ReferencesAndDefinitions,
@@ -13,16 +15,37 @@ use super::{
 type CollectSymbols = fn(&str, HashSet<String>, HashSet<String>) -> ReferencesAndDefinitions;
 pub(super) type Omit = fn(Node<'_>, &str) -> bool;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 pub(super) struct Queries {
-    pub definitions: &'static str,
-    pub references: &'static str,
+    compiled: OnceLock<Result<[Query; 2], QueryError>>,
+    definitions: &'static str,
+    references: &'static str,
     pub collect: CollectSymbols,
 }
 
 impl Queries {
+    // Each grammar owns one static pair. Match state stays in a cursor per search.
+    fn compiled(&'static self, language: &Language) -> Result<&'static [Query; 2]> {
+        Ok(self
+            .compiled
+            .get_or_init(|| {
+                Ok([
+                    Query::new(language, self.definitions)?,
+                    Query::new(language, self.references)?,
+                ])
+            })
+            .as_ref()?)
+    }
+
+    #[cfg(any(feature = "tree-sitter-cobol", feature = "tree-sitter-delphi"))]
+    pub const fn with_collector(mut self, collect: CollectSymbols) -> Self {
+        self.collect = collect;
+        self
+    }
+
     pub const fn new(definitions: &'static str, references: &'static str) -> Self {
         Self {
+            compiled: OnceLock::new(),
             definitions,
             references,
             collect: |_, defs, refs| ReferencesAndDefinitions {
@@ -41,7 +64,7 @@ impl Queries {
 pub(super) struct TreeSitter {
     pub grammar: fn() -> tree_sitter::Language,
     pub extensions: &'static [&'static str],
-    pub queries: Option<Queries>,
+    pub queries: Option<&'static Queries>,
     pub omit: Option<Omit>,
 }
 
@@ -72,7 +95,7 @@ impl TreeSitter {
 struct SyntaxTree<'a> {
     code: Cow<'a, str>,
     ts_tree: Tree,
-    queries: Option<Queries>,
+    queries: Option<&'static Queries>,
 }
 
 impl ParsedSource for SyntaxTree<'_> {
@@ -81,8 +104,9 @@ impl ParsedSource for SyntaxTree<'_> {
             .queries
             .context("No symbol queries for this language")?;
         let language = self.ts_tree.language();
-        let defs = self.ts_query_for_matches(&Query::new(&language, queries.definitions)?)?;
-        let refs = self.ts_query_for_matches(&Query::new(&language, queries.references)?)?;
+        let [definitions, references] = queries.compiled(&language)?;
+        let defs = self.ts_query_for_matches(definitions)?;
+        let refs = self.ts_query_for_matches(references)?;
         Ok((queries.collect)(&self.code, defs, refs))
     }
 }
@@ -107,5 +131,41 @@ impl SyntaxTree<'_> {
                     .map(|s| s.join(""))
             })
             .collect::<Result<HashSet<_>>>()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::treesitter::{CodeParser, SupportedLanguages};
+
+    #[test]
+    fn concurrent_symbol_searches_keep_captures_local() {
+        std::thread::scope(|scope| {
+            for i in 0..8 {
+                scope.spawn(move || {
+                    let source = format!("fn item{i}() {{ call{i}(); }}");
+                    let parser = CodeParser::from_language(SupportedLanguages::Rust);
+                    let result = parser
+                        .parse(&source)
+                        .unwrap()
+                        .references_and_definitions()
+                        .unwrap();
+                    assert_eq!(result.definitions, [format!("item{i}")]);
+                    assert_eq!(result.references, [format!("call{i}")]);
+                });
+            }
+        });
+    }
+
+    #[test]
+    fn repeated_requests_reuse_the_same_queries() {
+        let rust = SupportedLanguages::Rust.support().syntax();
+        let queries = rust.queries.unwrap();
+        let language = (rust.grammar)();
+        assert!(std::ptr::eq(
+            queries.compiled(&language).unwrap(),
+            queries.compiled(&language).unwrap()
+        ));
     }
 }
