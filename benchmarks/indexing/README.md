@@ -30,7 +30,9 @@ While that history builds, PRs can reuse an existing indexing artifact from
 the exact base SHA with matching settings. Pass its `indexing.json` to `--base`
 to reproduce this comparison. With neither reference, timing shows **new**.
 The comment highlights decreases and increases beyond each metric’s threshold.
-It lists warnings first, then savings with priority given to full pipelines.
+The eight highlights reserve space for warnings and savings, prioritizing
+full pipelines. If most timings shift beyond the threshold, check runner
+variance before attributing the difference to the PR.
 Expand the table for all measurements, including smaller changes.
 
 ![Example report from a prompt optimization](report.png)
