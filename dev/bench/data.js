@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798659114592,
+  "lastUpdate": 1798659227972,
   "repoUrl": "https://github.com/bosun-ai/swiftide",
   "entries": {
     "Rust Benchmark": [
@@ -42173,6 +42173,108 @@ window.BENCHMARK_DATA = {
             "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
             "value": 2115484,
             "range": "± 3874",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "timonv@gmail.com",
+            "name": "Timon Vonk",
+            "username": "timonv"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "22df7a69b408c2c7fd18e1a8492774b64235b55a",
+          "message": "perf(indexing): compile default prompt templates once per transformer (#1301)\n\nEach chunk used to parse the same built-in prompt and build a new Tera\nengine. Share the compiled template across clones while keeping each\nnode’s context separate. Custom prompt overrides keep the existing\nrendering path. Adds a hidden core constructor used by the transformer\nmacro.\n\n## Interpreting the [CI\nreport](https://github.com/bosun-ai/swiftide/pull/1301#issuecomment-8227746282)\n\n**Recommend merging for workloads that reuse templates.** Repository\nindexing went from 15.13 to 5.27 ms in CI. The same-host check went from\n12.61 to 3.53 ms, faster in seven of eight pairs. The offline model\nisolates prompt work. Network time would reduce the percentage gain in a\nlive pipeline.\n\nThe peak warning is real. Retaining compiled templates costs 18,078 B at\npeak (+5.9%) on this fixture. Across the run, allocations fell from\n22,110 to 7,663 and total bytes from 4.12 MB to 1.86 MB. That trade is\nworthwhile for repeated indexing. The serial allocation count of 8,450\nwas already present on master.\n\nI compared 6510d677 with master at aa57bb3 in eight pairs of release\nruns on one CPU, alternating which revision ran first. Local times are\nmedians of warmed run medians using the same offline fixtures. CI\ntimings use a single base run while history builds. Heap percentages in\nthe bot comment use Git budgets, so the comparisons here use the\n[measured master\nresults](https://github.com/bosun-ai/swiftide/actions/runs/52800339182).\n\n## Original measurements\n\n| Workload | Base medians | PR medians | Allocations before → after |\n|---|---:|---:|---:|\n| Code Q&A | 9.40 / 2.88 ms | 101 / 62 µs | 6,732 → 1,184 |\n| Text Q&A | 4.93 / 2.14 ms | 49 / 44 µs | 6,156 → 1,073 |\n| Repository pipeline | 14.12 / 13.74 ms | 4.78 / 3.78 ms | 22,110 →\n7,663 |\n\nThe repository case allocated 1.86 MB total instead of 4.12 MB. Peak\nheap increased from 308,104 to 326,182 bytes (+5.9%) because the\ntemplates remain resident. Timings use warmed templates and local model\nresponses.\n\nCompared release binaries from this branch and #1299 (53fb6448) on the\nsame shared Linux host. Criterion ran base, branch, branch, base with 15\nsamples per case. The host was busy, so the two median timings show\nrun-to-run variance. Heap numbers are separate fresh-process dhat\nmeasurements.\n\n## Verification\n\nPassed 112 core and 60 indexing tests including template snapshots,\nisolated context, escaping, missing fields and malformed templates.\nTargeted Clippy passed.\n\n```sh\ncargo bench --locked -p indexing-benchmarks --bench indexing --  'qa_code|qa_text|index_repository' --warm-up-time 0.4 --measurement-time 1 --sample-size 15 --noplot\n```\n\nThe benchmark suite from #1299 is available on master. This PR is\nindependent of the other optimizations.\n\n<!-- This is an auto-generated comment: release notes by coderabbit.ai\n-->\n\n<!-- coderabbit-ai-generated:v1 -->\n\n## Summary by CodeRabbit\n\n* **New Features**\n* Prompt templates can now be rendered with context, while rendering\nwithout context returns the original template text.\n* **Improvements**\n* Generated default prompts are reused across calls, with no change to\ntheir visible content.\n\n<!-- end of auto-generated comment: release notes by coderabbit.ai -->",
+          "timestamp": "2026-12-30T20:20:58+01:00",
+          "tree_id": "39e1bae1e84a1476b9cb4af936d93a5acbda827b",
+          "url": "https://github.com/bosun-ai/swiftide/commit/22df7a69b408c2c7fd18e1a8492774b64235b55a"
+        },
+        "date": 1798659224514,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "load_files_1",
+            "value": 50542,
+            "range": "± 464",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "load_files_10",
+            "value": 144418,
+            "range": "± 2065",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache_warm/redis",
+            "value": 2020421,
+            "range": "± 60596",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache_warm/redb",
+            "value": 472829,
+            "range": "± 7396",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/8",
+            "value": 1847,
+            "range": "± 2364",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/32",
+            "value": 6730,
+            "range": "± 8109",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/128",
+            "value": 26293,
+            "range": "± 29926",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/2",
+            "value": 4166495,
+            "range": "± 23558",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/2",
+            "value": 2090722,
+            "range": "± 7098",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/8",
+            "value": 16658766,
+            "range": "± 52158",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/8",
+            "value": 2098758,
+            "range": "± 4768",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/32",
+            "value": 66585397,
+            "range": "± 250988",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
+            "value": 2117514,
+            "range": "± 13016",
             "unit": "ns/iter"
           }
         ]
