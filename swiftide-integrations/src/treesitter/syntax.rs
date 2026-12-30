@@ -136,7 +136,6 @@ impl SyntaxTree<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::treesitter::{CodeParser, SupportedLanguages};
 
     #[test]
