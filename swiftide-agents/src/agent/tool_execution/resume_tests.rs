@@ -653,3 +653,37 @@ async fn persisted_last_failure_still_stops_the_resumed_batch() {
     assert_eq!(agent.history().await.unwrap().len(), 2);
     agent.run().await.unwrap();
 }
+
+#[tokio::test]
+async fn waiting_for_hook_feedback_preserves_an_earlier_stop() {
+    let payment = call("charge", "invoice");
+    let stop = call("stop", "done");
+    let charge = MockTool::new("charge");
+    charge.expect_invoke_ok(ToolOutput::text("paid"), None);
+    let mut agent = pending(
+        Agent::builder().add_tool(charge).after_tool(
+            |_: &mut Agent, call: &ToolCall, output: &mut Result<ToolOutput, ToolError>| {
+                if call.name() == "charge" {
+                    *output = Ok(ToolOutput::feedback_required(None));
+                }
+                Box::pin(async { Ok(()) })
+            },
+        ),
+        vec![stop.clone(), payment.clone()],
+    )
+    .await;
+    agent.run().await.unwrap();
+    let paused = agent.history().await.unwrap();
+    agent.run().await.unwrap();
+    assert_eq!(agent.history().await.unwrap(), paused);
+    agent
+        .context()
+        .feedback_received(&payment, &ToolFeedback::approved())
+        .await
+        .unwrap();
+    agent.run().await.unwrap();
+    assert_eq!(
+        agent.stop_reason(),
+        Some(&StopReason::RequestedByTool(stop, None))
+    );
+}

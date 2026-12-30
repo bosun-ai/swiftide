@@ -79,11 +79,8 @@ impl Agent {
                 Resume::Ready
             });
         }
-        if agent
-            .stop_reason()
-            .is_some_and(StopReason::is_feedback_required)
-            && remaining.iter().eq(feedback)
-        {
+        // An earlier tool may own the stop reason while a sibling awaits feedback.
+        if remaining.iter().eq(feedback) {
             return Ok(Resume::AwaitingFeedback);
         }
         Err(AgentError::UnfulfilledToolCalls)
