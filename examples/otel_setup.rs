@@ -9,11 +9,14 @@ use tracing_subscriber::{
     EnvFilter, Layer as _, layer::SubscriberExt as _, util::SubscriberInitExt as _,
 };
 
-pub struct Telemetry(
-    Option<SdkTracerProvider>,
-    Option<SdkMeterProvider>,
-    Option<SdkLoggerProvider>,
-);
+pub struct Telemetry(Option<Providers>);
+
+#[derive(Clone)]
+struct Providers {
+    traces: SdkTracerProvider,
+    metrics: SdkMeterProvider,
+    events: SdkLoggerProvider,
+}
 
 impl Telemetry {
     pub fn init(trace: bool) -> Result<Self> {
@@ -24,88 +27,67 @@ impl Telemetry {
             .with_filter(
                 EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(DEFAULT_LOGS)),
             );
-        let provider = if trace {
-            let exporter = opentelemetry_otlp::SpanExporter::builder()
-                .with_http()
-                .build()?;
-            Some(
-                SdkTracerProvider::builder()
-                    .with_resource(
-                        Resource::builder()
-                            .with_service_name(env!("CARGO_PKG_NAME"))
-                            .build(),
-                    )
-                    .with_batch_exporter(exporter)
-                    .build(),
-            )
-        } else {
-            None
+        let subscriber = tracing_subscriber::registry().with(logs);
+        if !trace {
+            subscriber.try_init()?;
+            return Ok(Self(None));
+        }
+
+        let resource = Resource::builder()
+            .with_service_name(env!("CARGO_PKG_NAME"))
+            .build();
+        let providers = Providers {
+            traces: SdkTracerProvider::builder()
+                .with_resource(resource.clone())
+                .with_batch_exporter(
+                    opentelemetry_otlp::SpanExporter::builder()
+                        .with_http()
+                        .build()?,
+                )
+                .build(),
+            metrics: SdkMeterProvider::builder()
+                .with_resource(resource.clone())
+                .with_periodic_exporter(
+                    opentelemetry_otlp::MetricExporter::builder()
+                        .with_http()
+                        .build()?,
+                )
+                .build(),
+            events: SdkLoggerProvider::builder()
+                .with_resource(resource)
+                .with_batch_exporter(
+                    opentelemetry_otlp::LogExporter::builder()
+                        .with_http()
+                        .build()?,
+                )
+                .build(),
         };
-        let metrics = if trace {
-            let exporter = opentelemetry_otlp::MetricExporter::builder()
-                .with_http()
-                .build()?;
-            Some(
-                SdkMeterProvider::builder()
-                    .with_resource(
-                        Resource::builder()
-                            .with_service_name(env!("CARGO_PKG_NAME"))
-                            .build(),
-                    )
-                    .with_periodic_exporter(exporter)
-                    .build(),
-            )
-        } else {
-            None
-        };
-        let events = if trace {
-            let exporter = opentelemetry_otlp::LogExporter::builder()
-                .with_http()
-                .build()?;
-            Some(
-                SdkLoggerProvider::builder()
-                    .with_resource(
-                        Resource::builder()
-                            .with_service_name(env!("CARGO_PKG_NAME"))
-                            .build(),
-                    )
-                    .with_batch_exporter(exporter)
-                    .build(),
-            )
-        } else {
-            None
-        };
-        let bridge = swiftide::otel::GenAiEvents::optional(
-            events.as_ref().map(|sdk| sdk.logger("swiftide")),
-        );
-        let measurements = metrics
-            .as_ref()
-            .map(|sdk| swiftide::otel::GenAiMetrics::new(&sdk.meter("swiftide")));
-        let traces = provider.as_ref().map(|sdk| {
-            swiftide::otel::OpenTelemetryLayer::new(sdk.tracer("swiftide"))
-                .with_location(false)
-                .with_threads(false)
-                .with_target(false)
-                .with_tracked_inactivity(false)
-                .with_filter(tracing_subscriber::filter::filter_fn(
-                    swiftide::otel::gen_ai,
-                ))
-        });
-        tracing_subscriber::registry()
-            .with(logs)
+        let bridge = swiftide::otel::GenAiEvents::new(providers.events.logger("swiftide"));
+        let measurements = swiftide::otel::GenAiMetrics::new(&providers.metrics.meter("swiftide"));
+        let traces = swiftide::otel::OpenTelemetryLayer::new(providers.traces.tracer("swiftide"))
+            .with_location(false)
+            .with_threads(false)
+            .with_target(false)
+            .with_tracked_inactivity(false)
+            .with_filter(tracing_subscriber::filter::filter_fn(
+                swiftide::otel::gen_ai,
+            ));
+        subscriber
             .with(measurements)
             .with(traces)
             .with(bridge)
             .try_init()?;
-        Ok(Self(provider, metrics, events))
+        Ok(Self(Some(providers)))
     }
 
     pub async fn flush(&self) -> Result<()> {
-        let (traces, metrics, events) = (self.0.clone(), self.1.clone(), self.2.clone());
+        let Some(providers) = self.0.clone() else {
+            return Ok(());
+        };
         tokio::task::spawn_blocking(move || {
-            let traces = traces.map(|p| p.shutdown()).transpose();
-            let metrics = metrics.map(|p| p.shutdown()).transpose();
-            let events = events.map(|p| p.shutdown()).transpose();
+            let traces = providers.traces.shutdown();
+            let metrics = providers.metrics.shutdown();
+            let events = providers.events.shutdown();
             traces?;
             metrics?;
             events?;
