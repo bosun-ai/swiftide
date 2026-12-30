@@ -1,0 +1,22 @@
+[package]
+name = "swiftide-otel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "OpenTelemetry subscriber support for Swiftide"
+
+[dependencies]
+tracing.workspace = true
+tracing-subscriber.workspace = true
+opentelemetry = "0.32"
+tracing-opentelemetry = "0.33"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+opentelemetry_sdk = { version = "0.32", features = ["testing"] }
+swiftide-core = { path = "../swiftide-core" }
+tokio.workspace = true
+futures-util.workspace = true

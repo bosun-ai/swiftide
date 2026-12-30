@@ -287,7 +287,7 @@ impl Runtime {
 
         Ok(Box::pin(async move {
             let span = tracing::info_span!(
-                "task.step",
+                target:"swiftide::gen_ai", "task.step",
                 node = branch.current_node,
                 branch = branch.id.0
             );

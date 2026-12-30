@@ -50,7 +50,7 @@ struct Cli {
     /// Let the agent read pull requests through the GitHub MCP server (needs `npx` and a token).
     #[arg(long)]
     mcp: bool,
-    /// Send traces to Langfuse (needs `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY`).
+    /// Send traces to the configured OTLP HTTP endpoint.
     #[arg(long)]
     trace: bool,
     /// The model to draft the notes with, served by `OPENAI_BASE_URL`.
@@ -83,7 +83,7 @@ async fn main() -> Result<()> {
     let result = run(cli).await;
     // A failed flush must not hide why the run failed.
     if let Err(err) = telemetry.flush().await {
-        eprintln!("Langfuse flush failed: {err:#}");
+        eprintln!("OTLP flush failed: {err:#}");
     }
     result
 }

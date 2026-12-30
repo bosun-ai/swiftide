@@ -13,12 +13,15 @@ keywords = ["agents", "swiftide", "release-notes", "mcp", "langfuse"]
 categories = ["command-line-utilities"]
 
 [dependencies]
+opentelemetry = "0.32"
+opentelemetry_sdk = "0.32"
+opentelemetry-otlp = { version = "0.32", features = ["reqwest-blocking-client"] }
 swiftide = { path = "../../swiftide", default-features = false, features = [
   "macros",
   "swiftide-agents",
   "openai",
   "mcp",
-  "langfuse",
+  "otel",
 ] }
 tokio = { workspace = true, features = ["full"] }
 anyhow = { workspace = true }

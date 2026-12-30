@@ -12,6 +12,7 @@ repository.workspace = true
 homepage.workspace = true
 
 [dependencies]
+swiftide-otel = { path = "../swiftide-otel", version = "0.35", optional = true }
 swiftide-core = { path = "../swiftide-core", version = "0.35" }
 swiftide-macros = { path = "../swiftide-macros", version = "0.35" }
 
@@ -173,6 +174,7 @@ async-openai = { workspace = true, features = ["rustls"] }
 
 
 [features]
+otel = ["dep:swiftide-otel"]
 default = ["rustls"]
 
 metrics = ["dep:metrics", "swiftide-core/metrics"]

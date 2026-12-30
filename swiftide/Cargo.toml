@@ -33,6 +33,7 @@ swiftide-tasks = { path = "../swiftide-tasks", version = "0.35", optional = true
 swiftide-agents = { path = "../swiftide-agents", version = "0.35", optional = true }
 swiftide-agents-contrib = { path = "../swiftide-agents-contrib", version = "0.35", default-features = false, optional = true }
 swiftide-macros = { path = "../swiftide-macros", version = "0.35", optional = true }
+swiftide-otel = { path = "../swiftide-otel", version = "0.35", optional = true }
 swiftide-langfuse = { path = "../swiftide-langfuse", version = "0.35", optional = true }
 
 # Re-exports for macros and ease of use
@@ -189,6 +190,7 @@ agents-contrib-file-tools = ["agents-contrib", "swiftide-agents-contrib/file-too
 ## Lazy initialization of caller-provided executors.
 agents-contrib-lazy-executor = ["agents-contrib", "swiftide-agents-contrib/lazy-executor"]
 ## Langfuse tracing and observability
+otel = ["dep:swiftide-otel", "swiftide-integrations/otel"]
 langfuse = [
   "swiftide-integrations/langfuse",
   "swiftide-agents/langfuse",

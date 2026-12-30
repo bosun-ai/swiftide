@@ -35,10 +35,14 @@ impl ChatCompletion for Mistral {
         &self,
         request: &ChatCompletionRequest<'_>,
     ) -> Result<ChatCompletionResponse, LanguageModelError> {
+        crate::telemetry::chat("mistral", self.default_options.prompt_model.as_deref(), request, async {
         self.complete_with_schema(request, None).await
+        }).await
     }
     #[tracing::instrument(skip_all)]
     async fn complete_stream(&self, request: &ChatCompletionRequest<'_>) -> ChatCompletionStream {
+        let span = swiftide_core::telemetry::model_span("mistral", self.default_options.prompt_model.as_deref(), None, true);
+        swiftide_core::telemetry::stream(span, async {
         let stream = if self.use_responses_api {
             self.stream_responses(request).await
         } else {
@@ -48,6 +52,7 @@ impl ChatCompletion for Mistral {
             Ok(stream) => stream,
             Err(error) => error.into(),
         }
+        }).await
     }
 }
 
@@ -266,6 +271,7 @@ impl Mistral {
         R: Serialize + ?Sized,
         S: Serialize + ?Sized,
     {
+        if let Some(tokens) = usage { swiftide_core::telemetry::usage(&tracing::Span::current(), tokens); }
         if let Some(usage) = usage {
             let cb_usage = usage.clone();
             if let Some(callback) = &self.on_usage {

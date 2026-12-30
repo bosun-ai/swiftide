@@ -7,6 +7,8 @@ use super::{EmbeddingModelType, FastEmbed};
 impl EmbeddingModel for FastEmbed {
     #[tracing::instrument(skip_all)]
     async fn embed(&self, input: Vec<String>) -> Result<Embeddings, LanguageModelError> {
+        let span = swiftide_core::telemetry::model_span("fastembed", self.model_name.as_deref(), Some(input.len()), false);
+        swiftide_core::telemetry::request(span, async {
         let mut embedding_model = self.embedding_model.lock().await;
 
         match &mut *embedding_model {
@@ -17,5 +19,6 @@ impl EmbeddingModel for FastEmbed {
                 "Expected dense model, got sparse".into(),
             )),
         }
+        }).await
     }
 }

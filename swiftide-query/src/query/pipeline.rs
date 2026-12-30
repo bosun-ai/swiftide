@@ -110,7 +110,7 @@ where
         let new_stream = stream
             .map_ok(move |query| {
                 let transformer = Arc::clone(&transformer);
-                let span = tracing::info_span!("then_transform_query", query = ?query);
+                let span = tracing::info_span!(target:"swiftide::gen_ai","transform_query");
 
                 tokio::spawn(
                     async move {
@@ -165,12 +165,13 @@ impl<'stream: 'static, STRATEGY: SearchStrategy + 'stream>
             .map_ok(move |query| {
                 let search_strategy = strategy_for_stream.clone();
                 let retriever = Arc::clone(&retriever);
-                let span = tracing::info_span!("then_retrieve", query = ?query);
+                let span = tracing::info_span!(target:"swiftide::gen_ai","retrieval",gen_ai.operation.name="retrieval",swiftide.documents=tracing::field::Empty);
                 let evaluator_for_stream = evaluator_for_stream.clone();
 
                 tokio::spawn(
                     async move {
                         let result = retriever.retrieve(&search_strategy, query).await?;
+                        tracing::Span::current().record("swiftide.documents",i64::try_from(result.documents().len()).ok());
 
                         tracing::debug!(
                             num_documents = result.documents().len(),
@@ -225,7 +226,7 @@ impl<'stream: 'static, STRATEGY: SearchStrategy> Pipeline<'stream, STRATEGY, sta
         let new_stream = stream
             .map_ok(move |query| {
                 let transformer = Arc::clone(&transformer);
-                let span = tracing::info_span!("then_transform_response", query = ?query);
+                let span = tracing::info_span!(target:"swiftide::gen_ai","transform_response");
                 tokio::spawn(
                     async move {
                         let transformed_query = transformer.transform_response(query).await?;
@@ -274,7 +275,7 @@ impl<'stream: 'static, STRATEGY: SearchStrategy> Pipeline<'stream, STRATEGY, sta
         let new_stream = stream
             .map_ok(move |query: Query<states::Retrieved>| {
                 let answerer = Arc::clone(&answerer);
-                let span = tracing::info_span!("then_answer", query = ?query);
+                let span = tracing::info_span!(target:"swiftide::gen_ai","answer");
                 let evaluator_for_stream = evaluator_for_stream.clone();
 
                 tokio::spawn(
@@ -312,7 +313,7 @@ impl<STRATEGY: SearchStrategy> Pipeline<'_, STRATEGY, states::Answered> {
     /// # Errors
     ///
     /// Errors if any of the transformations failed or no response was found
-    #[tracing::instrument(skip_all, name = "query_pipeline.query")]
+    #[tracing::instrument(target="swiftide::gen_ai", skip_all, name = "query_pipeline.query")]
     pub async fn query(
         mut self,
         query: impl Into<Query<states::Pending>>,
@@ -344,7 +345,7 @@ impl<STRATEGY: SearchStrategy> Pipeline<'_, STRATEGY, states::Answered> {
     /// # Errors
     ///
     /// Errors if any of the transformations failed or no response was found
-    #[tracing::instrument(skip_all, name = "query_pipeline.query_mut")]
+    #[tracing::instrument(target="swiftide::gen_ai",skip_all, name = "query_pipeline.query_mut")]
     pub async fn query_mut(
         &mut self,
         query: impl Into<Query<states::Pending>>,
@@ -382,7 +383,7 @@ impl<STRATEGY: SearchStrategy> Pipeline<'_, STRATEGY, states::Answered> {
     ///
     /// Errors if any of the transformations failed, no response was found, or the stream was
     /// closed.
-    #[tracing::instrument(skip_all, name = "query_pipeline.query_all")]
+    #[tracing::instrument(target="swiftide::gen_ai",skip_all, name = "query_pipeline.query_all")]
     pub async fn query_all(
         self,
         queries: Vec<impl Into<Query<states::Pending>> + Clone>,

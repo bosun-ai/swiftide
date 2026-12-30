@@ -218,3 +218,6 @@ pub mod reexports {
     pub use ::serde;
     pub use ::serde_json;
 }
+
+#[cfg(feature="otel")]
+pub use swiftide_otel as otel;

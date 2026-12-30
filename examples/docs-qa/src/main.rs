@@ -53,10 +53,9 @@ struct Cli {
     #[arg(long, global = true)]
     responses_api: bool,
 
-    /// Send traces to Langfuse (needs `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, and
-    /// `LANGFUSE_URL` unless Langfuse runs on localhost:3000)
+    /// Send traces to the configured OTLP HTTP endpoint.
     #[arg(long, global = true)]
-    langfuse: bool,
+    trace: bool,
 
     /// The Qdrant collection to index into and search
     #[arg(long, global = true, default_value = "docs-qa")]
@@ -112,10 +111,10 @@ async fn main() -> Result<()> {
     }
     let cli = Cli::parse();
 
-    let telemetry = Telemetry::init(cli.langfuse)?;
+    let telemetry = Telemetry::init(cli.trace)?;
     let result = run(cli).await;
     if let Err(error) = telemetry.flush().await {
-        eprintln!("Could not send traces to Langfuse: {error:#}");
+        eprintln!("Could not send traces to OTLP: {error:#}");
     }
     result
 }

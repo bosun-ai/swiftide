@@ -63,6 +63,8 @@ impl<
         prompt: Prompt,
         schema: Schema,
     ) -> Result<serde_json::Value, LanguageModelError> {
+        let span = swiftide_core::telemetry::model_span(super::provider_name::<C>(), self.default_options.prompt_model.as_deref(), None, false);
+        swiftide_core::telemetry::request(span, async {
         if self.is_responses_api_enabled() {
             return self
                 .structured_prompt_via_responses_api(prompt, schema)
@@ -156,6 +158,7 @@ impl<
 
         // Extract and return the content of the response, returning an error if not found.
         Ok(parsed)
+        }).await
     }
 }
 

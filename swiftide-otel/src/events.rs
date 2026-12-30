@@ -1,0 +1,89 @@
+use opentelemetry::{logs::{AnyValue, LogRecord, Logger, Severity},trace::TraceContextExt as _};
+use tracing::{Subscriber, Event, field::{Field, Visit}};
+use tracing_subscriber::{Layer, layer::Context};
+use tracing_opentelemetry::OpenTelemetrySpanExt as _;
+
+/// Application opt-in for message excerpts. The redactor must return only text safe for
+/// every subscriber in this process, or None to suppress the field.
+pub struct Content {
+    redact: Box<Redactor>,
+    limit: usize,
+}
+
+type Redactor = dyn Fn(&str) -> Option<String> + Send + Sync;
+
+impl Content {
+    pub fn new(redact: impl Fn(&str) -> Option<String> + Send + Sync + 'static) -> Self {
+        Self { redact: Box::new(redact), limit: 16*1024 }
+    }
+    #[must_use]
+    pub fn with_limit(mut self, bytes: usize) -> Self { self.limit=bytes; self }
+
+    fn excerpt(&self, text:&str, remaining:&mut usize) -> Option<String> {
+        if *remaining == 0 || text.starts_with("data:") {return None;}
+        let mut safe=(self.redact)(text)?;
+        safe.truncate(safe.floor_char_boundary(*remaining));
+        *remaining-=safe.len();
+        Some(safe)
+    }
+}
+impl<S:Subscriber> Layer<S> for Content {}
+
+#[doc(hidden)]
+pub fn details<'a>(input:impl Fn()->Option<&'a str>,output:Option<&str>,provider:&str,model:Option<&str>) {
+    let Some((input,output))=tracing::dispatcher::get_default(|dispatch|{
+        let policy=dispatch.downcast_ref::<Content>()?;
+        let mut available=policy.limit;
+        let input=input().and_then(|s|policy.excerpt(s,&mut available));
+        let output=output.and_then(|s|policy.excerpt(s,&mut available));
+        Some((input,output))
+    }) else {return;};
+    tracing::event!(name:"gen_ai.client.inference.operation.details",target:"swiftide::events",tracing::Level::DEBUG,
+            gen_ai.operation.name="chat",gen_ai.provider.name=provider,gen_ai.request.model=model,
+            swiftide.input=input.as_deref(),swiftide.output=output.as_deref());
+}
+
+/// Bridge Swiftide's named tracing events to structured OpenTelemetry log records.
+pub struct GenAiEvents<L>(pub L);
+
+impl<S:Subscriber,L:Logger + Send + Sync + 'static> Layer<S> for GenAiEvents<L> {
+    fn on_event(&self,event:&Event<'_>,_:Context<'_,S>){
+        let meta=event.metadata();
+        if meta.target()!="swiftide::events" {return;}
+        let level=match *meta.level(){
+            tracing::Level::ERROR=>Severity::Error,
+            tracing::Level::DEBUG=>Severity::Debug,
+            _=>Severity::Info,
+        };
+        if !self.0.event_enabled(level,meta.target(),Some(meta.name())){return;}
+        let mut record=self.0.create_log_record();
+        record.set_event_name(meta.name());
+        record.set_severity_number(level);
+        let cx=tracing::Span::current().context();
+        let span=cx.span();
+        let sc=span.span_context();
+        if sc.is_valid(){record.set_trace_context(sc.trace_id(),sc.span_id(),Some(sc.trace_flags()));}
+        event.record(&mut Fields(&mut record));
+        self.0.emit(record);
+    }
+}
+
+struct Fields<'a,R>(&'a mut R);
+
+fn messages(role:&'static str,text:&str)->AnyValue {
+    let part=AnyValue::Map(Box::new([("type".into(),"text".into()),("content".into(),text.to_owned().into())].into()));
+    let message=AnyValue::Map(Box::new([("role".into(),role.into()),("parts".into(),AnyValue::ListAny(Box::new(vec![part])))].into()));
+    AnyValue::ListAny(Box::new(vec![message]))
+}
+
+impl<R:LogRecord> Visit for Fields<'_,R>{
+    fn record_debug(&mut self,_:&Field,_:&dyn std::fmt::Debug){}
+    fn record_str(&mut self,f:&Field,v:&str){
+        match f.name(){
+            "swiftide.input"=>self.0.add_attribute("gen_ai.input.messages",messages("user",v)),
+            "swiftide.output"=>self.0.add_attribute("gen_ai.output.messages",messages("assistant",v)),
+            name=>self.0.add_attribute(name,v.to_owned()),
+        }
+    }
+    fn record_f64(&mut self,f:&Field,v:f64){self.0.add_attribute(f.name(),v);}
+}
