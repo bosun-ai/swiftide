@@ -252,6 +252,266 @@ mod tests {
         manager.batch.lock().await.len()
     }
 
+    // Include both JSON escapes and multibyte text in the exact wire sizes.
+    fn event_of_size(bytes: usize) -> IngestionEvent {
+        let mut event = IngestionEvent::new_trace_create(TraceBody {
+            name: Some(Some("🦀\n\"".into())),
+            ..Default::default()
+        });
+        let padding = bytes - serde_json::to_vec(&event).unwrap().len();
+        let IngestionEvent::TraceCreate(trace) = &mut event else {
+            unreachable!()
+        };
+        let Some(Some(name)) = &mut trace.body.name else {
+            unreachable!()
+        };
+        name.push_str(&"x".repeat(padding));
+        event
+    }
+
+    fn request_ids(request: &Request) -> Vec<String> {
+        let body: Value = serde_json::from_slice(&request.body).unwrap();
+        body["batch"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|event| event["id"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    fn accept(request: &Request) -> ResponseTemplate {
+        let successes: Vec<_> = request_ids(request)
+            .iter()
+            .map(|id| json!({"id": id, "status": 201}))
+            .collect();
+        ResponseTemplate::new(207).set_body_json(json!({"successes": successes, "errors": []}))
+    }
+
+    async fn server_with_limit(limit: usize) -> MockServer {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/public/ingestion"))
+            .respond_with(move |request: &Request| {
+                if request.body.len() > limit {
+                    ResponseTemplate::new(413).set_body_string("Payload Too Large")
+                } else {
+                    accept(request)
+                }
+            })
+            .mount(&server)
+            .await;
+        server
+    }
+
+    async fn enqueue(manager: &LangfuseBatchManager, sizes: &[usize]) -> Vec<String> {
+        let mut ids = Vec::new();
+        for &size in sizes {
+            let event = event_of_size(size);
+            ids.push(event.id().to_owned());
+            manager.add_event(event).await;
+        }
+        ids
+    }
+
+    #[tokio::test]
+    async fn normal_events_are_delivered_in_one_request() {
+        let server = server_with_limit(500).await;
+        let manager = manager_for(&server);
+        let ids = enqueue(&manager, &[200, 200]).await;
+        manager.flush().await.unwrap();
+        manager.flush().await.unwrap();
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(request_ids(&requests[0]), ids);
+    }
+
+    #[tokio::test]
+    async fn splits_by_serialized_bytes_and_delivers_each_event_once() {
+        let server = server_with_limit(3_500_000).await;
+        let manager = manager_for(&server);
+        let ids = enqueue(&manager, &[1_000_000; 4]).await;
+        let result = manager.flush().await;
+        let requests = server.received_requests().await.unwrap();
+        let sizes: Vec<_> = requests.iter().map(|r| r.body.len()).collect();
+        let accepted: Vec<_> = requests
+            .iter()
+            .filter(|r| r.body.len() <= 3_500_000)
+            .flat_map(request_ids)
+            .collect();
+        eprintln!(
+            "Request bytes {sizes:?}, accepted {}/{}",
+            accepted.len(),
+            ids.len()
+        );
+        assert_eq!(sizes, [3_000_014, 1_000_012]);
+        assert_eq!(accepted, ids);
+        result.unwrap();
+        assert_eq!(pending_events(&manager).await, 0);
+    }
+
+    #[tokio::test]
+    async fn counts_the_envelope_and_comma_at_the_exact_limit() {
+        let server = server_with_limit(3_500_000).await;
+        let manager = manager_for(&server);
+        for extra in [0, 1] {
+            enqueue(&manager, &[1_000_000, 2_499_987 + extra]).await;
+            manager.flush().await.unwrap();
+        }
+        let requests = server.received_requests().await.unwrap();
+        let sizes: Vec<_> = requests.iter().map(|r| r.body.len()).collect();
+        assert_eq!(sizes, [3_500_000, 1_000_012, 2_500_000]);
+    }
+
+    #[tokio::test]
+    async fn skips_only_the_event_too_large_to_send_alone() {
+        let server = server_with_limit(3_500_000).await;
+        let manager = manager_for(&server);
+        let mut ids = enqueue(&manager, &[200, 3_499_989, 200]).await;
+        ids.remove(1);
+        manager.flush().await.unwrap();
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(
+            requests.iter().flat_map(request_ids).collect::<Vec<_>>(),
+            ids
+        );
+        assert_eq!(pending_events(&manager).await, 0);
+        assert!(manager.send_attempts.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn splits_413_responses_until_only_the_rejected_event_is_left() {
+        let server = server_with_limit(500).await;
+        let manager = manager_for(&server);
+        let ids = enqueue(&manager, &[200, 200, 600, 200]).await;
+        manager.flush().await.unwrap();
+        manager.flush().await.unwrap();
+        let requests = server.received_requests().await.unwrap();
+        let sizes: Vec<_> = requests.iter().map(|r| r.body.len()).collect();
+        assert_eq!(sizes, [1215, 413, 813, 612, 212]);
+        let accepted: Vec<_> = requests
+            .iter()
+            .filter(|r| r.body.len() <= 500)
+            .flat_map(request_ids)
+            .collect();
+        assert_eq!(accepted, [&ids[..2], &ids[3..]].concat());
+        assert!(manager.send_attempts.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn single_413_after_throttling_clears_the_retry() {
+        let server = MockServer::start().await;
+        let manager = manager_for(&server);
+        enqueue(&manager, &[200]).await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(429))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(413))
+            .mount(&server)
+            .await;
+
+        assert!(manager.flush().await.is_err());
+        assert!(manager.flush().await.is_err());
+        manager.flush().await.unwrap();
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0].body, requests[1].body);
+        assert!(manager.send_attempts.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn retries_only_transient_items_and_omits_server_details_from_logs() {
+        let server = MockServer::start().await;
+        let manager = manager_for(&server);
+        let ids = enqueue(&manager, &[200; 4]).await;
+        Mock::given(method("POST")).respond_with(ResponseTemplate::new(207).set_body_json(json!({
+            "successes": [{"id": ids[0], "status": 201}],
+            "errors": [
+                {"id": ids[1], "status": 429},
+                {"id": ids[2], "status": 400, "message": "secret-input", "error": {"data": "secret-output"}},
+                {"id": ids[3], "status": 503}
+            ]
+        }))).up_to_n_times(1).mount(&server).await;
+        Mock::given(method("POST"))
+            .respond_with(accept)
+            .mount(&server)
+            .await;
+
+        let (reader, writer) = std::io::pipe().unwrap();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(std::sync::Mutex::new(writer))
+            .finish();
+        let guard = tracing::subscriber::set_default(subscriber);
+        manager.flush().await.unwrap();
+        drop(guard);
+        let logs = std::io::read_to_string(reader).unwrap();
+        assert!(!logs.is_empty());
+        assert!(!logs.contains("secret-"));
+
+        manager.flush().await.unwrap();
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(request_ids(&requests[0]), ids);
+        assert_eq!(request_ids(&requests[1]), [ids[1].clone(), ids[3].clone()]);
+        assert!(manager.send_attempts.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn request_failure_retries_only_the_failed_chunk_and_stops_after_three_attempts() {
+        let server = MockServer::start().await;
+        let manager = manager_for(&server);
+        let ids = enqueue(&manager, &[2_000_000; 3]).await;
+        let failing_id = ids[1].clone();
+        Mock::given(method("POST"))
+            .respond_with(move |request: &Request| {
+                if request_ids(request).contains(&failing_id) {
+                    ResponseTemplate::new(503)
+                } else {
+                    accept(request)
+                }
+            })
+            .mount(&server)
+            .await;
+
+        for _ in 0..MAX_SEND_ATTEMPTS {
+            assert!(manager.flush().await.is_err());
+        }
+        manager.flush().await.unwrap();
+        let requests = server.received_requests().await.unwrap();
+        let sent: Vec<_> = requests.iter().flat_map(request_ids).collect();
+        assert_eq!(sent, [&ids[..], &ids[1..2], &ids[1..2]].concat());
+        assert!(manager.send_attempts.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn transport_failure_keeps_retries_ahead_of_events_added_during_flush() {
+        use tokio::io::AsyncReadExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let manager = LangfuseBatchManager::new(Configuration {
+            base_path: format!("http://{}", listener.local_addr().unwrap()),
+            ..Default::default()
+        });
+        let first = enqueue(&manager, &[200]).await;
+        let disconnect = async {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            stream.read_u8().await.unwrap();
+            // The server holds the response open until enqueue succeeds.
+            let second = tokio::time::timeout(Duration::from_secs(2), enqueue(&manager, &[200]))
+                .await
+                .unwrap();
+            drop(stream);
+            second
+        };
+        let (result, second) = tokio::join!(manager.flush(), disconnect);
+        assert!(result.is_err());
+        let pending = manager.batch.lock().await;
+        let ids: Vec<_> = pending.iter().map(IngestionEvent::id).collect();
+        assert_eq!(ids, [first, second].concat());
+        assert_eq!(manager.send_attempts.lock().await.len(), 1);
+    }
+
     #[tokio::test]
     async fn drops_events_langfuse_rejects_as_client_errors() {
         let server = langfuse_failing_every_event_with(400).await;
