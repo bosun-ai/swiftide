@@ -165,7 +165,7 @@ mod tests {
 
     use async_trait::async_trait;
     use swiftide::{
-        agents::tools::{local_executor::LocalExecutor, mcp::McpToolbox},
+        agents::{mcp::McpClient, tools::local_executor::LocalExecutor},
         chat_completion::{
             ChatCompletion, ChatCompletionRequest, ChatCompletionResponse, ChatMessage, ToolCall,
             errors::LanguageModelError,
@@ -251,7 +251,7 @@ mod tests {
             llm,
             Arc::new(LocalExecutor::new(repo)),
             task,
-            None::<McpToolbox>,
+            None::<McpClient>,
         )
         .unwrap()
     }

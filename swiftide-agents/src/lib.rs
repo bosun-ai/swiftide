@@ -10,6 +10,8 @@
 //!
 //! * **Tools**: Tools can be defined as functions using the `#[tool]` attribute macro, the `Tool`
 //!   derive macro, or manually implementing the `Tool` trait.
+//! * **MCP**: Enable `mcp` to use `mcp::McpClient` as a toolbox, browse resources and resolve
+//!   prompts. Applications can share one connection with multiple agents.
 //! * **Hooks**: At various stages of the agent lifecycle, hooks can be defined to run custom logic.
 //!   These are defined when building the agent, and each take a closure.
 //! * **Context**: Agents operate in an `AgentContext`, which is a shared state between tools and
@@ -53,6 +55,8 @@ mod default_context;
 mod duplicate_tools;
 pub mod errors;
 pub mod hooks;
+#[cfg(feature = "mcp")]
+pub mod mcp;
 mod state;
 mod task_agent;
 #[deprecated(
