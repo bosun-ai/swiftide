@@ -23,12 +23,14 @@ use swiftide_integrations::treesitter::{CodeParser, SupportedLanguages, oracle_f
 
 use super::{Model, consume, document};
 
+const MODEL_RESPONSE: &str = "A deterministic answer about the input.";
+
 #[async_trait]
 impl SimplePrompt for Model {
     async fn prompt(&self, prompt: Prompt) -> Result<String, LanguageModelError> {
         let rendered = prompt.render().expect("valid prompt template");
         assert!(!black_box(rendered).is_empty());
-        Ok("A deterministic answer about the input.".to_owned())
+        Ok(MODEL_RESPONSE.to_owned())
     }
 }
 
@@ -185,9 +187,7 @@ impl Stage {
             Self::Symbols => {
                 annotate(MetadataRefsDefsCode::try_from_language("rust")?, nodes).await?;
             }
-            Self::Compress => {
-                annotate(CompressCodeOutline::builder().client(Model).build()?, nodes).await?;
-            }
+            Self::Compress => compress(nodes).await?,
             Self::CodeQa => {
                 annotate(MetadataQACode::builder().client(Model).build()?, nodes).await?;
             }
@@ -213,6 +213,22 @@ async fn annotate(
     for node in nodes {
         let result = transformer.transform_node(node).await?;
         ensure!(!black_box(result).metadata.is_empty());
+    }
+    Ok(())
+}
+
+async fn compress(nodes: Vec<TextNode>) -> Result<()> {
+    let transformer = CompressCodeOutline::builder().client(Model).build()?;
+    for node in nodes {
+        let result = transformer.transform_node(node).await?;
+        ensure!(
+            black_box(&result)
+                .metadata
+                .get("Outline")
+                .and_then(serde_json::Value::as_str)
+                == Some(MODEL_RESPONSE),
+            "expected the model response to replace the input outline"
+        );
     }
     Ok(())
 }
