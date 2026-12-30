@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798658758639,
+  "lastUpdate": 1798659114592,
   "repoUrl": "https://github.com/bosun-ai/swiftide",
   "entries": {
     "Rust Benchmark": [
@@ -42071,6 +42071,108 @@ window.BENCHMARK_DATA = {
             "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
             "value": 2095279,
             "range": "± 1110",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "timonv@gmail.com",
+            "name": "Timon Vonk",
+            "username": "timonv"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2d8875c7da5dadd5c01dd781fc56cfd9436c2cc1",
+          "message": "perf(indexing): flatten embedding batches and reduce temporary strings (#1302)\n\nDense and sparse embedding now keep one list of field keys and one count\nper node. This avoids a separate allocation per node without adding\ninline storage to every node. Write metadata directly into the combined\ninput and reserve space for the chunk. Public APIs stay the same.\n\n## Interpreting the [CI\nreport](https://github.com/bosun-ai/swiftide/pull/1302#issuecomment-8227885101)\n\n**Recommend merging for lower embedding overhead.** Metadata preparation\nfell from 12,850 to 6,425 allocations. In the paired check it went from\n341 to 208 µs and single-item embedding from 90 to 79 µs, both faster in\nall eight pairs. The serial pipeline saved 528 allocations (8,450 →\n7,922), with a 1,495 B peak increase. CI repository time was 6.7%\nhigher, so the evidence supports a stage and allocation improvement.\n\nBoth timing warnings concern file loading, which stops before embedding.\nCI added 239 µs for one file and 944 µs for 100 files. In the paired\ncheck the large file was 17% faster and the 100-file case was 17%\nslower. A separate eight-pair process CPU check including setup showed\n−2.6% and +2.2% respectively. Even [the same source before\nsquash](https://github.com/bosun-ai/swiftide/actions/runs/52798519882)\ntook 1.48 ms for 100 files versus 0.72 ms on master. The large CI swings\ndid not reproduce consistently.\n\nI compared d4bfe42b with master at aa57bb3 in eight pairs of release\nruns on one CPU, alternating which revision ran first. Local times are\nmedians of warmed run medians using the same offline fixtures. CI\ntimings use a single base run while history builds. Heap percentages in\nthe bot comment use Git budgets, so the comparisons here use the\n[measured master\nresults](https://github.com/bosun-ai/swiftide/actions/runs/52800339182).\n\n## Original measurements\n\n| Workload | Allocations before → after | Total bytes before → after |\nPeak bytes before → after |\n|---|---:|---:|---:|\n| prepare_metadata | 12,850 → 6,425 | 1,444,340 → 1,012,066 | 3,288 →\n3,000 |\n| embed_32 | 1,639 → 1,110 | 851,469 → 803,493 | 92,024 → 91,528 |\n| sparse_embed | 235 → 169 | 62,200 → 56,224 | 45,176 → 44,680 |\n| index_serial | 8,622 → 8,094 | 5,596,525 → 5,548,717 | 1,006,385 →\n1,008,137 |\n\nSparse embedding took 16.08/43.88 → 9.45/8.67 µs. Metadata wall time was\nmixed (525/496 → 1,054/580 µs). A separate fixed-work check of 100,000\nblack-boxed as_embeddables calls on one 1 KiB node with eight string\nfields in Both mode used 96–99 → 38–40 ms process CPU time across six\nruns per build. The strongest evidence is the allocation reduction.\n\nCompared release binaries from this branch and #1299 (53fb6448) on the\nsame shared Linux host. Criterion ran base, branch, branch, base with 15\nsamples per case. The host was busy, so the two median timings show\nrun-to-run variance. Heap numbers are separate fresh-process dhat\nmeasurements.\n\n## Verification\n\n111 core and 61 indexing release tests passed, including mixed modes,\nfield order, hidden metadata, Unicode, JSON and empty metadata. Focused\nClippy passed including tests.\n\n```sh\ncargo bench --locked -p indexing-benchmarks --bench indexing --  'prepare_metadata|embed_32|sparse_embed|index_serial' --warm-up-time 0.4 --measurement-time 1 --sample-size 15 --noplot\n```\n\nThe benchmark suite from #1299 is available on master. This PR is\nindependent of the other optimizations.",
+          "timestamp": "2026-12-30T20:19:20+01:00",
+          "tree_id": "517eb7a92c1b339cfda3531b17fccb01ca4ca2fe",
+          "url": "https://github.com/bosun-ai/swiftide/commit/2d8875c7da5dadd5c01dd781fc56cfd9436c2cc1"
+        },
+        "date": 1798659112057,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "load_files_1",
+            "value": 23753,
+            "range": "± 345",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "load_files_10",
+            "value": 68774,
+            "range": "± 2917",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache_warm/redis",
+            "value": 1443343,
+            "range": "± 63810",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache_warm/redb",
+            "value": 319977,
+            "range": "± 12723",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/8",
+            "value": 2113,
+            "range": "± 1477",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/32",
+            "value": 7709,
+            "range": "± 6326",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/128",
+            "value": 30158,
+            "range": "± 19457",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/2",
+            "value": 4153344,
+            "range": "± 22642",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/2",
+            "value": 2088029,
+            "range": "± 6028",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/8",
+            "value": 16652060,
+            "range": "± 53517",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/8",
+            "value": 2093391,
+            "range": "± 4390",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/32",
+            "value": 66494558,
+            "range": "± 269206",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
+            "value": 2115484,
+            "range": "± 3874",
             "unit": "ns/iter"
           }
         ]
