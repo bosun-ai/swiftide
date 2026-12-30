@@ -360,9 +360,9 @@ impl LangfuseLayer {
     }
 }
 
-// Keep the legacy generation as the owner of model input, output and usage.
-fn is_model_span(meta: &Metadata<'_>) -> bool {
-    meta.target() == "swiftide::gen_ai" && matches!(meta.name(), "chat" | "embeddings")
+// Legacy spans own model usage and tool output after hooks.
+fn is_gen_ai_execution(meta: &Metadata<'_>) -> bool {
+    meta.target() == "swiftide::gen_ai" && matches!(meta.name(), "chat" | "embeddings" | "tool")
 }
 
 impl<S> Layer<S> for LangfuseLayer
@@ -375,14 +375,18 @@ where
     }
 
     fn on_new_span(&self, attrs: &span::Attributes<'_>, id: &span::Id, ctx: Context<'_, S>) {
-        if is_model_span(attrs.metadata()) {
+        if is_gen_ai_execution(attrs.metadata()) {
             return;
         }
         let span_id = id.into_u64();
 
         let parent_span_id = ctx
             .span_scope(id)
-            .and_then(|scope| scope.skip(1).find(|span| !is_model_span(span.metadata())))
+            .and_then(|scope| {
+                scope
+                    .skip(1)
+                    .find(|span| !is_gen_ai_execution(span.metadata()))
+            })
             .map(|parent| parent.id().into_u64());
 
         let mut visitor = JsonVisitor::new();
@@ -473,7 +477,7 @@ where
 
         let Some((observation_id, langfuse_type)) = ctx
             .event_scope(event)
-            .and_then(|mut scope| scope.find(|span| !is_model_span(span.metadata())))
+            .and_then(|mut scope| scope.find(|span| !is_gen_ai_execution(span.metadata())))
             .and_then(|span| {
                 self.span_tracker
                     .lock()
