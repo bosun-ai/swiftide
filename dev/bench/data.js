@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798659227972,
+  "lastUpdate": 1798659273393,
   "repoUrl": "https://github.com/bosun-ai/swiftide",
   "entries": {
     "Rust Benchmark": [
@@ -42275,6 +42275,108 @@ window.BENCHMARK_DATA = {
             "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
             "value": 2117514,
             "range": "± 13016",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "timonv@gmail.com",
+            "name": "Timon Vonk",
+            "username": "timonv"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "88a5712671c234ad49c2f8357550fc9d88074816",
+          "message": "perf(integrations): reuse tree-sitter queries across files (#1300)\n\nIndexing a repository used to compile the same pair of symbol queries\nfor every file. Compile once per grammar and keep match cursors local to\nthe search. No public API changes.\n\n## Interpreting the [CI\nreport](https://github.com/bosun-ai/swiftide/pull/1300#issuecomment-8227692000)\n\n**Recommend merging for repeated symbol extraction.** The offline Rust\ncase fell from 259 to 27 ms per 32 files in CI and was faster in all\neight local pairs. The real cost is an extra 776 B of measured Rust peak\nheap (+21.2%) and retained native query memory that dhat cannot see. The\nfirst call still compiles the queries.\n\n**The 45.7% loader warning is worth investigating.** It adds 295 µs per\nMiB in CI. The fixture only reads files and decodes text. In a separate\nprocess CPU check the original PR binary took 14% more CPU in eight of\neight pairs. Relinking unchanged master reproduced a similar slowdown.\nWith matching UTF-8 loop placement, the PR and base costs were close.\nThis supports a layout effect, with no evidence that the file loader\nexecutes the new query logic. The other timing warning, single-item\nembedding (+19.3%), was +0.3% locally. The reported serial allocation\nand loader heap savings already occur on master.\n\n<details><summary>Why the 1 MiB loader timing depends on the\nbuild</summary>\n\nI relinked the release fixture with LLD and varied the position of\nRust’s `Utf8Chunks::next`, which the loader uses for lossy decoding.\nPadding on both sides kept the total section size fixed. I tested four\noffsets within a 64-byte line in random order. The table shows two of\nthem. The 112 instructions matched across all 12 builds after accounting\nfor relocated addresses.\n\n| Revision | Offset 16 | Offset 0 |\n|---|---:|---:|\n| master | 499 µs | 724 µs |\n| #1300 | 492 µs | 716 µs |\n| #1304 | 511 µs | 733 µs |\n\nMedian process CPU per load, five processes per build, 74 loads each.\nFor this diagnostic I set glibc’s mmap and trim thresholds to 4 and 8\nMiB to reduce page-fault noise. With default allocation on unmodified\nmaster the same placement change also increased CPU from 1,352 to 1,604\nµs. This reproduces a build effect locally. The GitHub runner’s layout\nis unknown.\n\n</details>\n\nI compared 8ff1cb5c with master at aa57bb3 in eight pairs of release\nruns on one CPU, alternating which revision ran first. Local times are\nmedians of warmed run medians using the same offline fixtures. CI\ntimings use a single base run while history builds. Heap percentages in\nthe bot comment use Git budgets, so the comparisons here use the\n[measured master\nresults](https://github.com/bosun-ai/swiftide/actions/runs/52800339182).\n\n## Original measurements\n\n| 32 files | Base medians | PR medians | Allocations before → after |\n|---|---:|---:|---:|\n| COBOL | 2,110 / 1,501 ms | 2.30 / 1.03 ms | 1,762 → 1,235 |\n| Rust | 366 / 575 ms | 70 / 94 ms | 10,497 → 9,753 |\n\nTiming includes warmed queries. The first call still pays compilation\ncost and keeps the compiled pair for the process lifetime. Cold Rust\npeak heap grew from 3,669 to 4,445 B. Native allocations are outside\ndhat’s view.\n\nCompared release binaries from this branch and #1299 (53fb6448) on the\nsame shared Linux host. Criterion ran base, branch, branch, base with 15\nsamples per case. The host was busy, so the two median timings show\nrun-to-run variance. Heap numbers are separate fresh-process dhat\nmeasurements.\n\n## Verification\n\nAll 49 Tree-sitter unit tests, 12 COBOL integration tests and three\nDelphi integration tests passed with COBOL, Delphi and C# enabled. Ran\nan eight-thread check of 80 distinct Rust and COBOL inputs per language\nand verified exact definitions and references. Added concurrent Rust and\nquery reuse tests. Targeted Clippy passed with COBOL, Delphi and C#\nenabled.\n\n```sh\ncargo bench --locked -p indexing-benchmarks --bench indexing --  'cobol_symbols|code_symbols' --warm-up-time 0.4 --measurement-time 1 --sample-size 15 --noplot\n```\n\nThe benchmark suite from #1299 is available on master. This PR is\nindependent of the other optimizations.",
+          "timestamp": "2026-12-30T20:21:49+01:00",
+          "tree_id": "87282a8c323e669ff7cfd110f5946c3900147d64",
+          "url": "https://github.com/bosun-ai/swiftide/commit/88a5712671c234ad49c2f8357550fc9d88074816"
+        },
+        "date": 1798659269788,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "load_files_1",
+            "value": 50168,
+            "range": "± 488",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "load_files_10",
+            "value": 142571,
+            "range": "± 588",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache_warm/redis",
+            "value": 2071867,
+            "range": "± 63273",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache_warm/redb",
+            "value": 468928,
+            "range": "± 8500",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/8",
+            "value": 1859,
+            "range": "± 2594",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/32",
+            "value": 6727,
+            "range": "± 7282",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/128",
+            "value": 26281,
+            "range": "± 26889",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/2",
+            "value": 4165647,
+            "range": "± 16242",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/2",
+            "value": 2085584,
+            "range": "± 7367",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/8",
+            "value": 16664098,
+            "range": "± 54940",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/8",
+            "value": 2100663,
+            "range": "± 7134",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/32",
+            "value": 66443669,
+            "range": "± 217350",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
+            "value": 2117177,
+            "range": "± 4904",
             "unit": "ns/iter"
           }
         ]
