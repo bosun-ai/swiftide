@@ -110,12 +110,19 @@ pub fn retrieval_details<'a, I: Iterator<Item = &'a str>>(query: &str, documents
 
 /// Bridge Swiftide's named tracing events to structured OpenTelemetry log records.
 pub struct GenAiEvents<L> {
-    logger: L,
+    logger: Option<L>,
     dispatch: OnceLock<WeakDispatch>,
 }
 
 impl<L> GenAiEvents<L> {
     pub fn new(logger: L) -> Self {
+        Self::optional(Some(logger))
+    }
+
+    /// Keep the layer registered when log export is configurable. Wrapping
+    /// the layer in `Option` skips the dispatch registration needed to resolve
+    /// explicit parents, so pass the optional logger here instead.
+    pub fn optional(logger: Option<L>) -> Self {
         Self {
             logger,
             dispatch: OnceLock::new(),
@@ -131,6 +138,7 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>, L: Logger + Send + Sync + 'static> 
     }
 
     fn on_event(&self, event: &Event<'_>, ctx: Context<'_, S>) {
+        let Some(logger) = &self.logger else { return };
         let meta = event.metadata();
         if meta.target() != "swiftide::events" {
             return;
@@ -141,13 +149,10 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>, L: Logger + Send + Sync + 'static> 
             tracing::Level::DEBUG => Severity::Debug,
             _ => Severity::Info,
         };
-        if !self
-            .logger
-            .event_enabled(level, meta.target(), Some(meta.name()))
-        {
+        if !logger.event_enabled(level, meta.target(), Some(meta.name())) {
             return;
         }
-        let mut record = self.logger.create_log_record();
+        let mut record = logger.create_log_record();
         record.set_event_name(meta.name());
         record.set_severity_number(level);
         let parent = ctx.event_span(event).and_then(|span| {
@@ -167,7 +172,7 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>, L: Logger + Send + Sync + 'static> 
         let _root = event
             .is_root()
             .then(|| opentelemetry::Context::new().attach());
-        self.logger.emit(record);
+        logger.emit(record);
     }
 }
 
