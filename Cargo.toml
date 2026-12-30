@@ -8,6 +8,7 @@ members = [
   "examples/workspace-architect",
   "examples/docs-qa",
   "benchmarks",
+  "benchmarks/indexing",
 ]
 default-members = ["swiftide", "swiftide-*"]
 resolver = "2"
