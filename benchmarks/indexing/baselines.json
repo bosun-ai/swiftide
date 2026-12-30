@@ -1,13 +1,13 @@
 {
   "cache_hits": {
     "allocations": 817,
-    "bytes": 299121,
+    "bytes": 299137,
     "peak": 8419
   },
   "cache_misses": {
     "allocations": 3913,
-    "bytes": 1442703,
-    "peak": 47456
+    "bytes": 1442719,
+    "peak": 47472
   },
   "chunk_php": {
     "allocations": 352,
@@ -18,6 +18,11 @@
     "allocations": 352,
     "bytes": 198368,
     "peak": 5853
+  },
+  "cobol_symbols": {
+    "allocations": 1762,
+    "bytes": 501080,
+    "peak": 342932
   },
   "code_outline": {
     "allocations": 128,
@@ -51,8 +56,8 @@
   },
   "expand_filter": {
     "allocations": 4658,
-    "bytes": 1272795,
-    "peak": 99796
+    "bytes": 1272811,
+    "peak": 99812
   },
   "filter_errors_batch_store": {
     "allocations": 3849,
@@ -61,8 +66,8 @@
   },
   "graph_fanout": {
     "allocations": 19011,
-    "bytes": 3911963,
-    "peak": 361474
+    "bytes": 3911979,
+    "peak": 361490
   },
   "index_docs": {
     "allocations": 4065,
@@ -75,9 +80,9 @@
     "peak": 308104
   },
   "index_serial": {
-    "allocations": 8622,
-    "bytes": 5596525,
-    "peak": 1006385
+    "allocations": 8623,
+    "bytes": 5595958,
+    "peak": 1006128
   },
   "keywords": {
     "allocations": 5932,
@@ -114,9 +119,14 @@
     "bytes": 33216,
     "peak": 1038
   },
+  "oracle_forms": {
+    "allocations": 8574,
+    "bytes": 1948528,
+    "peak": 604335
+  },
   "pipeline": {
     "allocations": 11043,
-    "bytes": 3761339,
+    "bytes": 3761355,
     "peak": 8419
   },
   "prepare_metadata": {
@@ -146,8 +156,8 @@
   },
   "split_merge": {
     "allocations": 1599,
-    "bytes": 797181,
-    "peak": 70592
+    "bytes": 797197,
+    "peak": 70608
   },
   "store_batch": {
     "allocations": 1040,

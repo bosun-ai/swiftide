@@ -14,7 +14,7 @@ categories.workspace = true
 [dependencies]
 swiftide-core = { path = "../../swiftide-core" }
 swiftide-indexing = { path = "../../swiftide-indexing" }
-swiftide-integrations = { path = "../../swiftide-integrations", default-features = false, features = ["tree-sitter"] }
+swiftide-integrations = { path = "../../swiftide-integrations", default-features = false, features = ["tree-sitter-cobol", "tree-sitter-oracle-forms"] }
 uuid.workspace = true
 anyhow.workspace = true
 async-trait.workspace = true

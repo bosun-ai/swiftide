@@ -19,6 +19,8 @@ use swiftide_integrations::treesitter::transformers::{
     ChunkCode, CompressCodeOutline, MetadataQACode, MetadataRefsDefsCode, OutlineCodeTreeSitter,
 };
 
+use swiftide_integrations::treesitter::{CodeParser, SupportedLanguages, oracle_forms::Module};
+
 use super::{Model, consume, document};
 
 #[async_trait]
@@ -79,6 +81,8 @@ pub enum Stage {
     Outline,
     Compress,
     Symbols,
+    Cobol,
+    Forms,
     CodeQa,
     TextQa,
     Title,
@@ -94,6 +98,8 @@ impl Stage {
                 source("rs")
             }
             Self::Php => source("php"),
+            Self::Cobol => "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. DAILY.\n       PROCEDURE DIVISION.\n           CALL 'POSTING'.\n           STOP RUN.\n".to_owned(),
+            Self::Forms => r#"<FormModule Name="Daily"><Block Name="Invoices"><Trigger Name="Next" TriggerText="IF :Invoices.Total &gt; 0 THEN OPEN_FORM('Posting'); END IF;"/></Block></FormModule>"#.to_owned(),
             _ => document(1),
         };
         let mut node = TextNode::new(data);
@@ -132,6 +138,29 @@ impl Stage {
                 let chunker = ChunkCode::try_for_language_and_chunk_size(language, 100..1024)?;
                 for node in nodes {
                     consume(chunker.transform_node(node).await, count, false).await?;
+                }
+            }
+            Self::Cobol => {
+                for node in nodes {
+                    let symbols = CodeParser::from_language(SupportedLanguages::Cobol)
+                        .parse(&node.chunk)?
+                        .references_and_definitions()?;
+                    ensure!(symbols.definitions.iter().any(|d| d == "DAILY"));
+                    ensure!(symbols.references.iter().any(|r| r == "POSTING"));
+                    black_box(symbols);
+                }
+            }
+            Self::Forms => {
+                for node in nodes {
+                    let module = Module::parse(&node.chunk)?;
+                    ensure!(
+                        module.definitions.len() == 3
+                            && module
+                                .references
+                                .iter()
+                                .any(|r| r.target.eq_ignore_ascii_case("Posting"))
+                    );
+                    black_box(module);
                 }
             }
             Self::Sparse => {

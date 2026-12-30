@@ -58,13 +58,14 @@ metadata and prompt code, the toolchain and the suite itself. Changes only to
 unrelated crates, root lockfiles or benchmark documentation skip PR reporting.
 
 The suite also measures node IDs and fan-out, sparse vectors, Rust and PHP
-chunking, symbol extraction, outlines, compression, titles, summaries, keywords
+chunking, COBOL symbol extraction, Oracle Forms XML parsing, Rust symbol
+extraction, outlines, compression, titles, summaries, keywords
 and text/code Q&A. A local prompt client renders the real templates and returns
 a fixed response. Tree-sitter uses native code, so dhat captures only the
 Rust allocator portion of those workloads.
 
 Pipeline cases isolate cache hits and misses, splitting and merging, expansion
-and filtering. Three composite workloads cover more complex paths.
+and filtering, plus failed transformations followed by batch storage. Three composite workloads cover more complex paths.
 
 - `index_repository` routes Rust and Markdown to separate chunkers and Q&A
   transformers, merges, embeds, adds metadata and persists the resulting nodes.

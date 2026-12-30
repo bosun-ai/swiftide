@@ -64,6 +64,8 @@ pub const CASES: &[(&str, Case)] = &[
     ("chunk_php", Case::Stage(Stage::Php)),
     ("code_outline", Case::Stage(Stage::Outline)),
     ("compress_outline", Case::Stage(Stage::Compress)),
+    ("cobol_symbols", Case::Stage(Stage::Cobol)),
+    ("oracle_forms", Case::Stage(Stage::Forms)),
     ("code_symbols", Case::Stage(Stage::Symbols)),
     ("qa_code", Case::Stage(Stage::CodeQa)),
     ("qa_text", Case::Stage(Stage::TextQa)),
