@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798658278991,
+  "lastUpdate": 1798658434729,
   "repoUrl": "https://github.com/bosun-ai/swiftide",
   "entries": {
     "Rust Benchmark": [
@@ -43632,6 +43632,948 @@ window.BENCHMARK_DATA = {
           {
             "name": "title/time",
             "value": 1379049.0883458648,
+            "unit": "ns",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "title/allocations",
+            "value": 5932,
+            "unit": "allocations",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "title/bytes",
+            "value": 854688,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "title/peak",
+            "value": 13983,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "timonv@gmail.com",
+            "name": "Timon Vonk",
+            "username": "timonv"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "53d83f85e7ad22a32dbc4ff452cf8987265e540e",
+          "message": "perf(indexing)!: reuse indexed split points with text-splitter 0.33 (#1304)\n\nUse text-splitter 0.33.6 to avoid sorting the remaining split points for\neach chunk. This keeps the optimization upstream and covers text and\nMarkdown.\n\n**Migration** Users passing a custom splitter to either builder’s\n`.chunker(...)` must update their direct text-splitter dependency from\n0.32 to 0.33.6. Standard Swiftide constructors are unchanged.\n\n## Interpreting the [CI\nreport](https://github.com/bosun-ai/swiftide/pull/1304#issuecomment-8227964510)\n\n**Recommend merging in a release that allows the custom builder\ndependency upgrade.** Large text and Markdown were faster in all eight\nlocal pairs (−62% and −78%). CI reported −51% and −83%, with 93% and 59%\nfewer allocated bytes. The serial pipeline saved 1,032 allocations\nversus master, with 7.9% lower CPU in a separate eight-pair process\ncheck. Documentation pipeline CPU was nearly flat (−0.2%).\n\nAll six timing warnings concern paths outside text-splitter. I checked\nthem independently.\n\n- File loading added 237 µs for 1 MiB and 898 µs for 100 files in CI.\nLocal CPU rose 12.5% and 8.8%. Matching the UTF-8 decoder placement\nlargely removed the large-file gap. The 100-file case is noisy even for\n[identical\ncode](https://github.com/bosun-ai/swiftide/actions/runs/52798519882)\n(1.48 vs 0.72 ms on master), but a smaller cost remains possible.\n- Single-item embedding rose 17.5% in CI and 6.5% locally, about 6 µs\nper 257 inputs locally. That smaller difference repeated in every pair.\nSparse embedding, Rust chunking and Oracle Forms parsing changed +1.8%,\n−0.1% and −0.4% in the process CPU check. The overall gain depends on\nhow much text and Markdown the application splits.\n\n<details><summary>Why the 1 MiB loader timing depends on the\nbuild</summary>\n\nI relinked the release fixture with LLD and varied the position of\nRust’s `Utf8Chunks::next`, which the loader uses for lossy decoding.\nPadding on both sides kept the total section size fixed. I tested four\noffsets within a 64-byte line in random order. The table shows two of\nthem. The 112 instructions matched across all 12 builds after accounting\nfor relocated addresses.\n\n| Revision | Offset 16 | Offset 0 |\n|---|---:|---:|\n| master | 499 µs | 724 µs |\n| #1300 | 492 µs | 716 µs |\n| #1304 | 511 µs | 733 µs |\n\nMedian process CPU per load, five processes per build, 74 loads each.\nFor this diagnostic I set glibc’s mmap and trim thresholds to 4 and 8\nMiB to reduce page-fault noise. With default allocation on unmodified\nmaster the same placement change also increased CPU from 1,352 to 1,604\nµs. This reproduces a build effect locally. The GitHub runner’s layout\nis unknown.\n\n</details>\n\nI compared edd47751 with master at aa57bb3 in eight pairs of release\nruns on one CPU, alternating which revision ran first. Local times are\nmedians of warmed run medians using the same offline fixtures. CI\ntimings use a single base run while history builds. Heap percentages in\nthe bot comment use Git budgets, so the comparisons here use the\n[measured master\nresults](https://github.com/bosun-ai/swiftide/actions/runs/52800339182).\n\n## Original measurements\n\n| Workload | Allocations before → after | Total bytes before → after |\nCPU per run before → after |\n|---|---:|---:|---:|\n| text_large | 11,039 → 1,054 | 32,451,036 → 2,243,868 | 3.89 → 2.33 ms\n|\n| markdown_large | 10,274 → 1,057 | 9,509,148 → 3,925,036 | 13.62 → 2.65\nms |\n| text_small | 407 → 86 | 226,652 → 141,468 | 130 → 112 µs |\n| index_serial | 8,622 → 7,590 | 5,596,525 → 5,555,693 | — |\n| index_docs | 4,065 → 3,669 | 1,467,631 → 1,459,151 | — |\n\nPeak heap was unchanged. Criterion wall time varied (large text\n4.27/12.97 → 7.70/6.70 ms, Markdown 17.83/63.50 → 10.68/10.64 ms). To\nseparate CPU cost from host load I also timed four processes per\nrevision with wait4 user + system CPU. Each process created a\nsingle-thread runtime and one benchmark Fixture and ran\nfixture.run(fixture.inputs()) 40, 15 or 1,500 times respectively. The\ntable shows median CPU time per iteration.\n\nCompared release binaries from this branch and #1299 (53fb6448) on the\nsame shared Linux host. Criterion ran base, branch, branch, base with 15\nsamples per case. The host was busy, so the two median timings show\nrun-to-run variance. Heap numbers are separate fresh-process dhat\nmeasurements.\n\n## Verification\n\n110 core and 62 indexing release tests plus focused Clippy including\ntests passed. Added regression tests for repeated Unicode, CRLF, lists\nand code fences. A separate side-by-side comparison against 0.32.0\nmatched all chunk strings and byte offsets for 150 combinations of two\nsplitters, five documents, three repetition counts and five capacities.\n\n```sh\ncargo bench --locked -p indexing-benchmarks --bench indexing --  'text_large|markdown_large|text_small|index_serial|index_docs' --warm-up-time 0.4 --measurement-time 1 --sample-size 15 --noplot\n```\n\nThe benchmark suite from #1299 is available on master. This PR is\nindependent of the other optimizations.",
+          "timestamp": "2026-12-30T20:14:12+01:00",
+          "tree_id": "6d9d10173f4ef7c262eb698ced854ccdac5cf474",
+          "url": "https://github.com/bosun-ai/swiftide/commit/53d83f85e7ad22a32dbc4ff452cf8987265e540e"
+        },
+        "date": 1798658432339,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "cache_hits/time",
+            "value": 643763.1816666666,
+            "unit": "ns",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "cache_hits/allocations",
+            "value": 817,
+            "unit": "allocations",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "cache_hits/bytes",
+            "value": 298931,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "cache_hits/peak",
+            "value": 8403,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "cache_misses/time",
+            "value": 2802273.703125,
+            "unit": "ns",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "cache_misses/allocations",
+            "value": 3913,
+            "unit": "allocations",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "cache_misses/bytes",
+            "value": 1442513,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "cache_misses/peak",
+            "value": 47472,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "chunk_php/time",
+            "value": 17546462.618181817,
+            "unit": "ns",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "chunk_php/allocations",
+            "value": 352,
+            "unit": "allocations",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "chunk_php/bytes",
+            "value": 195680,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "chunk_php/peak",
+            "value": 5769,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "chunk_rust/time",
+            "value": 16224049.57142857,
+            "unit": "ns",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "chunk_rust/allocations",
+            "value": 352,
+            "unit": "allocations",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "chunk_rust/bytes",
+            "value": 198368,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "chunk_rust/peak",
+            "value": 5853,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "cobol_symbols/time",
+            "value": 763566973.5,
+            "unit": "ns",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "cobol_symbols/allocations",
+            "value": 1762,
+            "unit": "allocations",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "cobol_symbols/bytes",
+            "value": 501080,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "cobol_symbols/peak",
+            "value": 342932,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "code_outline/time",
+            "value": 17360208.75625,
+            "unit": "ns",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "code_outline/allocations",
+            "value": 128,
+            "unit": "allocations",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "code_outline/bytes",
+            "value": 119648,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "code_outline/peak",
+            "value": 3739,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "code_symbols/time",
+            "value": 259989985,
+            "unit": "ns",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "code_symbols/allocations",
+            "value": 10497,
+            "unit": "allocations",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "code_symbols/bytes",
+            "value": 561024,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "code_symbols/peak",
+            "value": 3669,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "compress_outline/time",
+            "value": 3558627.99929972,
+            "unit": "ns",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "compress_outline/allocations",
+            "value": 9723,
+            "unit": "allocations",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "compress_outline/bytes",
+            "value": 2102781,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "compress_outline/peak",
+            "value": 402301,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "embed_1/time",
+            "value": 178087.74599358975,
+            "unit": "ns",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "embed_1/allocations",
+            "value": 3599,
+            "unit": "allocations",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "embed_1/bytes",
+            "value": 969677,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "embed_1/peak",
+            "value": 3281,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "embed_256/time",
+            "value": 133374.94720347156,
+            "unit": "ns",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "embed_256/allocations",
+            "value": 1565,
+            "unit": "allocations",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "embed_256/bytes",
+            "value": 849173,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "embed_256/peak",
+            "value": 733784,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "embed_32/time",
+            "value": 127196.13932291666,
+            "unit": "ns",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "embed_32/allocations",
+            "value": 1639,
+            "unit": "allocations",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "embed_32/bytes",
+            "value": 851469,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "embed_32/peak",
+            "value": 92024,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "expand_filter/time",
+            "value": 2116460.928846154,
+            "unit": "ns",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "expand_filter/allocations",
+            "value": 4658,
+            "unit": "allocations",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "expand_filter/bytes",
+            "value": 1272605,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "expand_filter/peak",
+            "value": 99812,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "filter_errors_batch_store/time",
+            "value": 2882638.510416667,
+            "unit": "ns",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "filter_errors_batch_store/allocations",
+            "value": 3849,
+            "unit": "allocations",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "filter_errors_batch_store/bytes",
+            "value": 1480853,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "filter_errors_batch_store/peak",
+            "value": 42632,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "graph_fanout/time",
+            "value": 5093622.2997737555,
+            "unit": "ns",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "graph_fanout/allocations",
+            "value": 19011,
+            "unit": "allocations",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "graph_fanout/bytes",
+            "value": 3911773,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "graph_fanout/peak",
+            "value": 361490,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "index_docs/time",
+            "value": 3186984.110185185,
+            "unit": "ns",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "index_docs/allocations",
+            "value": 3669,
+            "unit": "allocations",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "index_docs/bytes",
+            "value": 1458945,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "index_docs/peak",
+            "value": 413196,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "index_parallel/time",
+            "value": 2651105.78525641,
+            "unit": "ns",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "index_repository/time",
+            "value": 16541415.623076923,
+            "unit": "ns",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "index_repository/allocations",
+            "value": 22094,
+            "unit": "allocations",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "index_repository/bytes",
+            "value": 4119096,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "index_repository/peak",
+            "value": 308104,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "index_serial/time",
+            "value": 2789767.354166667,
+            "unit": "ns",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "index_serial/allocations",
+            "value": 7418,
+            "unit": "allocations",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "index_serial/bytes",
+            "value": 5482669,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "index_serial/peak",
+            "value": 996806,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "keywords/time",
+            "value": 2201188.542857143,
+            "unit": "ns",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "keywords/allocations",
+            "value": 5932,
+            "unit": "allocations",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "keywords/bytes",
+            "value": 858848,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "keywords/peak",
+            "value": 13983,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "load_large/time",
+            "value": 854856.16875,
+            "unit": "ns",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "load_large/allocations",
+            "value": 2019,
+            "unit": "allocations",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "load_large/bytes",
+            "value": 6585734,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "load_large/peak",
+            "value": 4222324,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "load_many/time",
+            "value": 1587360.254385965,
+            "unit": "ns",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "load_many/allocations",
+            "value": 3694,
+            "unit": "allocations",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "load_many/bytes",
+            "value": 2758610,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "load_many/peak",
+            "value": 44404,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "markdown_large/time",
+            "value": 3958032.82962963,
+            "unit": "ns",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "markdown_large/allocations",
+            "value": 1057,
+            "unit": "allocations",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "markdown_large/bytes",
+            "value": 3925036,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "markdown_large/peak",
+            "value": 2120344,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "markdown_small/time",
+            "value": 247711.80902777778,
+            "unit": "ns",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "markdown_small/allocations",
+            "value": 89,
+            "unit": "allocations",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "markdown_small/bytes",
+            "value": 255916,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "markdown_small/peak",
+            "value": 133144,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "node_fanout/time",
+            "value": 106428.8998395722,
+            "unit": "ns",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "node_fanout/allocations",
+            "value": 1312,
+            "unit": "allocations",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "node_fanout/bytes",
+            "value": 204224,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "node_fanout/peak",
+            "value": 1038,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "node_id/time",
+            "value": 71754.87246166597,
+            "unit": "ns",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "node_id/allocations",
+            "value": 32,
+            "unit": "allocations",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "node_id/bytes",
+            "value": 33216,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "node_id/peak",
+            "value": 1038,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "oracle_forms/time",
+            "value": 1841753.23125,
+            "unit": "ns",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "oracle_forms/allocations",
+            "value": 8574,
+            "unit": "allocations",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "oracle_forms/bytes",
+            "value": 1948528,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "oracle_forms/peak",
+            "value": 604335,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "pipeline/time",
+            "value": 7199883.145833334,
+            "unit": "ns",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "pipeline/allocations",
+            "value": 11043,
+            "unit": "allocations",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "pipeline/bytes",
+            "value": 3761149,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "pipeline/peak",
+            "value": 8403,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "prepare_metadata/time",
+            "value": 676062.1662037037,
+            "unit": "ns",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "prepare_metadata/allocations",
+            "value": 12850,
+            "unit": "allocations",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "prepare_metadata/bytes",
+            "value": 1444340,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "prepare_metadata/peak",
+            "value": 3288,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "prepare_plain/time",
+            "value": 54756.50094161958,
+            "unit": "ns",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "prepare_plain/allocations",
+            "value": 771,
+            "unit": "allocations",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "prepare_plain/bytes",
+            "value": 314825,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "prepare_plain/peak",
+            "value": 1217,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "qa_code/time",
+            "value": 4578725.178571429,
+            "unit": "ns",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "qa_code/allocations",
+            "value": 6732,
+            "unit": "allocations",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "qa_code/bytes",
+            "value": 1454240,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "qa_code/peak",
+            "value": 20305,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "qa_text/time",
+            "value": 3195980.847222222,
+            "unit": "ns",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "qa_text/allocations",
+            "value": 6156,
+            "unit": "allocations",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "qa_text/bytes",
+            "value": 972576,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "qa_text/peak",
+            "value": 14467,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "sparse_embed/time",
+            "value": 15820.372905643739,
+            "unit": "ns",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "sparse_embed/allocations",
+            "value": 235,
+            "unit": "allocations",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "sparse_embed/bytes",
+            "value": 62200,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "sparse_embed/peak",
+            "value": 45176,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "split_merge/time",
+            "value": 1048235.6117858749,
+            "unit": "ns",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "split_merge/allocations",
+            "value": 1599,
+            "unit": "allocations",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "split_merge/bytes",
+            "value": 796991,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "split_merge/peak",
+            "value": 70608,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "store_batch/time",
+            "value": 148175.42020460358,
+            "unit": "ns",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "store_batch/allocations",
+            "value": 1040,
+            "unit": "allocations",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "store_batch/bytes",
+            "value": 951189,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "store_batch/peak",
+            "value": 832713,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "store_single/time",
+            "value": 129228.36024305556,
+            "unit": "ns",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "store_single/allocations",
+            "value": 1296,
+            "unit": "allocations",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "store_single/bytes",
+            "value": 1088805,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "store_single/peak",
+            "value": 833113,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "summary/time",
+            "value": 2018423.683333333,
+            "unit": "ns",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "summary/allocations",
+            "value": 5932,
+            "unit": "allocations",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "summary/bytes",
+            "value": 856736,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "summary/peak",
+            "value": 13983,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "text_large/time",
+            "value": 2615830.806944445,
+            "unit": "ns",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "text_large/allocations",
+            "value": 1054,
+            "unit": "allocations",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "text_large/bytes",
+            "value": 2243868,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "text_large/peak",
+            "value": 2120344,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "text_small/time",
+            "value": 167313.68153846153,
+            "unit": "ns",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "text_small/allocations",
+            "value": 86,
+            "unit": "allocations",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "text_small/bytes",
+            "value": 141468,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "text_small/peak",
+            "value": 133144,
+            "unit": "B",
+            "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
+          },
+          {
+            "name": "title/time",
+            "value": 1835005.4305555555,
             "unit": "ns",
             "extra": "Linux x86_64 rustc 1.97.1 (8bab26f4f 2026-07-14) release, 20 samples, warmup 1s, measurement 2s"
           },
