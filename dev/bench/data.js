@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798666526120,
+  "lastUpdate": 1798666770039,
   "repoUrl": "https://github.com/bosun-ai/swiftide",
   "entries": {
     "Rust Benchmark": [
@@ -42581,6 +42581,108 @@ window.BENCHMARK_DATA = {
             "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
             "value": 2094224,
             "range": "± 6539",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "mail@timonv.nl",
+            "name": "Timon Vonk",
+            "username": "timonv"
+          },
+          "committer": {
+            "email": "mail@timonv.nl",
+            "name": "Timon Vonk",
+            "username": "timonv"
+          },
+          "distinct": true,
+          "id": "689780ce063a857c56f47a4a5a58b09ed549963c",
+          "message": "fix(indexing): limit active output streams to stage concurrency",
+          "timestamp": "2026-12-30T22:26:52+01:00",
+          "tree_id": "9e61c6355bf2aacecaaea007f72be28f517b7b8d",
+          "url": "https://github.com/bosun-ai/swiftide/commit/689780ce063a857c56f47a4a5a58b09ed549963c"
+        },
+        "date": 1798666767824,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "load_files_1",
+            "value": 51307,
+            "range": "± 1211",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "load_files_10",
+            "value": 146427,
+            "range": "± 1378",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache_warm/redis",
+            "value": 2252610,
+            "range": "± 65463",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache_warm/redb",
+            "value": 506266,
+            "range": "± 14421",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/8",
+            "value": 1887,
+            "range": "± 2650",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/32",
+            "value": 6836,
+            "range": "± 8544",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/128",
+            "value": 26608,
+            "range": "± 34042",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/2",
+            "value": 4162250,
+            "range": "± 19201",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/2",
+            "value": 2086768,
+            "range": "± 13093",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/8",
+            "value": 16639532,
+            "range": "± 96388",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/8",
+            "value": 2104398,
+            "range": "± 9495",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/32",
+            "value": 66541545,
+            "range": "± 256666",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
+            "value": 2135693,
+            "range": "± 4392",
             "unit": "ns/iter"
           }
         ]
