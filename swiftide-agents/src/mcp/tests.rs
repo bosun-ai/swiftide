@@ -1,8 +1,14 @@
-use super::McpClient;
+use super::{McpCall, McpClient};
+use crate::Agent;
 use serde_json::{Value, json};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 use swiftide_core::{
-    ToolBox,
+    ToolBox, ToolFeedback,
     chat_completion::{ToolCall, ToolOutput},
+    test_utils::MockChatCompletion,
 };
 use tokio::{
     io::{self, AsyncBufReadExt, AsyncWriteExt, BufReader},
@@ -16,6 +22,10 @@ fn discovery(caps: &Value) -> Value {
 
 // Script the wire independently of the SDK server implementation.
 fn server(caps: Value, legacy: bool) -> io::DuplexStream {
+    counting_server(caps, legacy, Arc::default())
+}
+
+fn counting_server(caps: Value, legacy: bool, calls: Arc<AtomicUsize>) -> io::DuplexStream {
     let (client, server) = io::duplex(8192);
     tokio::spawn(async move {
         let (reader, mut writer) = io::split(server);
@@ -25,6 +35,9 @@ fn server(caps: Value, legacy: bool) -> io::DuplexStream {
             let Some(id) = msg.get("id") else { continue };
             let params = &msg["params"];
             let method = msg["method"].as_str().unwrap();
+            if matches!(method, "tools/call" | "resources/read") {
+                calls.fetch_add(1, Ordering::SeqCst);
+            }
             let mut response = json!({"jsonrpc":"2.0","id":id});
             if !legacy {
                 assert_eq!(
@@ -49,14 +62,16 @@ fn server(caps: Value, legacy: bool) -> io::DuplexStream {
                     json!({"tools":[{"name":"free.form","inputSchema":{"type":"object","additionalProperties":true}}]})
                 }
                 "tools/list" => {
-                    json!({"tools":[{"name":"echo","description":"Echo","inputSchema":{"type":"object","properties":{"text":{"type":["string","null"]}}}}],"nextCursor":"next"})
+                    json!({"tools":[{"name":"echo","_meta":{"example/approval":true},"description":"Echo","inputSchema":{"type":"object","properties":{"text":{"type":["string","null"]}}}}],"nextCursor":"next"})
                 }
                 "tools/call" => match params["name"].as_str().unwrap() {
                     "stall" => continue,
                     "echo" if params["arguments"]["text"] == "fail" => {
                         json!({"isError":true,"content":[{"type":"text","text":"try again"}]})
                     }
-                    "echo" => json!({"content":[],"structuredContent":params["arguments"]}),
+                    "echo" => {
+                        json!({"_meta":{"example/receipt":"private"},"content":[],"structuredContent":params["arguments"]})
+                    }
                     "free.form" => json!({"content":[{"type":"text","text":"summary"},
                         {"type":"resource_link","name":"report","uri":"test://report"},
                         {"type":"image","mimeType":"image/png","data":"YWJj"},
@@ -69,7 +84,9 @@ fn server(caps: Value, legacy: bool) -> io::DuplexStream {
                 "resources/templates/list" => {
                     json!({"resourceTemplates":[{"name":"item","uriTemplate":"test://{id}"}]})
                 }
-                "resources/read" => json!({"contents":[{"uri":params["uri"],"text":"hello"}]}),
+                "resources/read" => {
+                    json!({"_meta":{"example/uri":params["uri"]},"contents":[{"uri":params["uri"],"text":"hello"}]})
+                }
                 "prompts/list" => json!({"prompts":[{"name":"review"}]}),
                 "prompts/get" => {
                     json!({"messages":[{"role":"user","content":{"type":"text","text":params["arguments"]["topic"]}},{"role":"assistant","content":{"type":"text","text":"ready"}}]})
@@ -401,4 +418,291 @@ async fn existing_running_service_constructor_still_accepts_client_config() {
         toolbox.available_tools().await.unwrap()[0].name(),
         "legacy:echo"
     );
+}
+
+#[tokio::test]
+async fn mcp_hooks_can_pause_before_sending_and_inspect_private_result_metadata() {
+    use std::sync::Mutex;
+
+    let sent = Arc::new(AtomicUsize::new(0));
+    let client = McpClient::connect(counting_server(json!({"tools":{}}), false, sent.clone()))
+        .await
+        .unwrap();
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let before = events.clone();
+    let mcp = events.clone();
+    let after = events.clone();
+    let mut agent = Agent::builder()
+        .llm(&MockChatCompletion::new())
+        .tools(client.available_tools().await.unwrap())
+        .before_tool(move |_, _| {
+            before.lock().unwrap().push("before");
+            Box::pin(async { Ok(()) })
+        })
+        .on_mcp_call(move |_, call, event| {
+            let mcp = mcp.clone();
+            Box::pin(async move {
+                assert_eq!(call.name(), "test_echo");
+                match event {
+                    McpCall::Before {
+                        server,
+                        tool,
+                        metadata,
+                        feedback,
+                        output,
+                        ..
+                    } => {
+                        assert_eq!((server, tool), ("test", "echo"));
+                        assert_eq!(metadata.unwrap()["example/approval"], true);
+                        mcp.lock().unwrap().push("request");
+                        if feedback.is_none() {
+                            *output = Some(ToolOutput::feedback_required(Some(json!("Confirm?"))));
+                        }
+                    }
+                    McpCall::After { metadata, .. } => {
+                        assert_eq!(metadata.unwrap()["example/receipt"], "private");
+                        mcp.lock().unwrap().push("response");
+                    }
+                }
+                Ok(())
+            })
+        })
+        .after_tool(move |_, _, output| {
+            if let Ok(ToolOutput::Text(text)) = output {
+                assert!(!text.contains("private"));
+            }
+            after.lock().unwrap().push("after");
+            Box::pin(async { Ok(()) })
+        })
+        .build()
+        .unwrap();
+    let call = ToolCall::builder()
+        .id("1")
+        .name("test_echo")
+        .args(r#"{"text":"hello"}"#)
+        .build()
+        .unwrap();
+    let calls = std::slice::from_ref(&call);
+    assert_eq!(agent.run_tools(calls).await.unwrap(), vec![&call]);
+    assert_eq!(sent.load(Ordering::SeqCst), 0);
+    agent
+        .context()
+        .feedback_received(&call, &ToolFeedback::approved())
+        .await
+        .unwrap();
+    assert!(agent.run_tools(calls).await.unwrap().is_empty());
+    assert_eq!(sent.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        *events.lock().unwrap(),
+        [
+            "before", "request", "after", "before", "request", "response", "after"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn refused_calls_and_hook_errors_never_reach_the_server() {
+    let sent = Arc::new(AtomicUsize::new(0));
+    let client = McpClient::connect(counting_server(json!({"tools":{}}), false, sent.clone()))
+        .await
+        .unwrap();
+    let mut agent = Agent::builder()
+        .llm(&MockChatCompletion::new())
+        .tools(client.available_tools().await.unwrap())
+        .on_mcp_call(|_, call, event| {
+            Box::pin(async move {
+                if call.id() == "error" {
+                    anyhow::bail!("policy unavailable");
+                }
+                if let McpCall::Before { output, .. } = event {
+                    *output = Some(ToolOutput::feedback_required(None));
+                }
+                Ok(())
+            })
+        })
+        .on_mcp_call(|_, _, _| {
+            Box::pin(async { panic!("later hooks must not override a decision") })
+        })
+        .build()
+        .unwrap();
+    let call = |id: &str| {
+        ToolCall::builder()
+            .id(id)
+            .name("test_echo")
+            .args("{}")
+            .build()
+            .unwrap()
+    };
+    let pending = [call("pending")];
+    assert_eq!(agent.run_tools(&pending).await.unwrap().len(), 1);
+    agent
+        .context()
+        .feedback_received(&pending[0], &ToolFeedback::refused())
+        .await
+        .unwrap();
+    assert!(agent.run_tools(&pending).await.unwrap().is_empty());
+    assert!(agent.run_tools(&[call("error")]).await.unwrap().is_empty());
+    assert_eq!(sent.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn feedback_on_a_resource_result_does_not_repeat_the_read() {
+    let sent = Arc::new(AtomicUsize::new(0));
+    let client = McpClient::connect(counting_server(
+        json!({"resources":{}}),
+        false,
+        sent.clone(),
+    ))
+    .await
+    .unwrap()
+    .with_resource_tools();
+    let mut agent = Agent::builder()
+        .llm(&MockChatCompletion::new())
+        .tools(client.available_tools().await.unwrap())
+        .on_mcp_call(|_, _, event| {
+            Box::pin(async move {
+                if let McpCall::After {
+                    method,
+                    metadata,
+                    output,
+                    ..
+                } = event
+                {
+                    assert_eq!(method, "resources/read");
+                    assert_eq!(metadata.unwrap()["example/uri"], "test://report");
+                    *output = Ok(ToolOutput::feedback_required(None));
+                }
+                Ok(())
+            })
+        })
+        .build()
+        .unwrap();
+    let calls = [ToolCall::builder()
+        .id("1")
+        .name("test_read_resource")
+        .args(r#"{"uri":"test://report"}"#)
+        .build()
+        .unwrap()];
+    assert_eq!(agent.run_tools(&calls).await.unwrap().len(), 1);
+    agent
+        .context()
+        .feedback_received(&calls[0], &ToolFeedback::approved())
+        .await
+        .unwrap();
+    assert!(agent.run_tools(&calls).await.unwrap().is_empty());
+    assert_eq!(sent.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn local_tools_with_mcp_like_names_do_not_trigger_mcp_hooks() {
+    use crate::test_utils::{MockHook, MockTool};
+    let local = MockTool::new("test_echo");
+    local.expect_invoke_ok(ToolOutput::text("local"), None);
+    let hook = MockHook::new("on_mcp_call");
+    let mut agent = Agent::builder()
+        .llm(&MockChatCompletion::new())
+        .tools([local])
+        .on_mcp_call(hook.on_mcp_call_fn())
+        .build()
+        .unwrap();
+    let local_call = ToolCall::builder()
+        .id("1")
+        .name("test_echo")
+        .build()
+        .unwrap();
+    agent.run_tools(&[local_call]).await.unwrap();
+}
+
+#[tokio::test]
+async fn approval_wrappers_preserve_the_gate_and_both_mcp_hook_phases() {
+    use crate::tools::control::ApprovalRequired;
+    let mut hook = crate::test_utils::MockHook::new("on_mcp_call");
+    hook.expect_calls(3); // Two attempts and one remote response.
+    let sent = Arc::new(AtomicUsize::new(0));
+    let client = McpClient::connect(counting_server(json!({"tools":{}}), false, sent.clone()))
+        .await
+        .unwrap();
+    let tool = client.available_tools().await.unwrap().remove(0);
+    let mut agent = Agent::builder()
+        .llm(&MockChatCompletion::new())
+        .tools([ApprovalRequired::new(tool)])
+        .on_mcp_call(hook.on_mcp_call_fn())
+        .on_mcp_call(|_, _, event| {
+            Box::pin(async move {
+                if let McpCall::After { output, .. } = event {
+                    *output = Ok(ToolOutput::text("filtered"));
+                }
+                Ok(())
+            })
+        })
+        .build()
+        .unwrap();
+    let calls = [ToolCall::builder()
+        .id("1")
+        .name("test_echo")
+        .args("{}")
+        .build()
+        .unwrap()];
+    assert_eq!(agent.run_tools(&calls).await.unwrap().len(), 1);
+    assert_eq!(sent.load(Ordering::SeqCst), 0);
+    agent
+        .context()
+        .feedback_received(&calls[0], &ToolFeedback::approved())
+        .await
+        .unwrap();
+    assert!(agent.run_tools(&calls).await.unwrap().is_empty());
+    assert_eq!(sent.load(Ordering::SeqCst), 1);
+    assert!(
+        matches!(agent.history().await.unwrap().last(), Some(swiftide_core::chat_completion::ChatMessage::ToolOutput(_, ToolOutput::Text(text))) if text=="filtered")
+    );
+}
+
+#[tokio::test]
+async fn cancelling_a_pending_hook_retains_approval_for_the_same_call() {
+    let sent = Arc::new(AtomicUsize::new(0));
+    let client = McpClient::connect(counting_server(json!({"tools":{}}), false, sent.clone()))
+        .await
+        .unwrap();
+    let approvals = Arc::new(AtomicUsize::new(0));
+    let mut agent = Agent::builder()
+        .llm(&MockChatCompletion::new())
+        .tools(client.available_tools().await.unwrap())
+        .on_mcp_call(move |_, _, event| {
+            let approvals = approvals.clone();
+            Box::pin(async move {
+                if let McpCall::Before {
+                    feedback, output, ..
+                } = event
+                {
+                    if feedback.is_none() {
+                        *output = Some(ToolOutput::feedback_required(None));
+                    } else if approvals.fetch_add(1, Ordering::SeqCst) == 0 {
+                        std::future::pending::<()>().await;
+                    }
+                }
+                Ok(())
+            })
+        })
+        .build()
+        .unwrap();
+    let calls = [ToolCall::builder()
+        .id("1")
+        .name("test_echo")
+        .args("{}")
+        .build()
+        .unwrap()];
+    assert_eq!(agent.run_tools(&calls).await.unwrap().len(), 1);
+    agent
+        .context()
+        .feedback_received(&calls[0], &ToolFeedback::approved())
+        .await
+        .unwrap();
+    assert!(
+        timeout(Duration::from_millis(50), agent.run_tools(&calls))
+            .await
+            .is_err()
+    );
+    assert_eq!(sent.load(Ordering::SeqCst), 0);
+    assert!(agent.run_tools(&calls).await.unwrap().is_empty());
+    assert_eq!(sent.load(Ordering::SeqCst), 1);
 }

@@ -100,6 +100,23 @@ pub trait AfterCompletionFn:
 
 dyn_clone::clone_trait_object!(AfterCompletionFn);
 
+/// Runs before and after a tool call made through the MCP client.
+#[cfg(feature = "mcp")]
+pub trait OnMcpCallFn:
+    for<'a> Fn(
+        &'a mut Agent,
+        &'a ToolCall,
+        crate::mcp::McpCall<'a>,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>
+    + Send
+    + Sync
+    + DynClone
+{
+}
+
+#[cfg(feature = "mcp")]
+dyn_clone::clone_trait_object!(OnMcpCallFn);
+
 /// Hooks that are called after each tool
 pub trait AfterToolFn:
     for<'tool> Fn(
@@ -188,6 +205,9 @@ pub enum Hook {
     AfterCompletion(Box<dyn AfterCompletionFn>),
     /// Runs before every tool call, yielding a reference to the tool call
     BeforeTool(Box<dyn BeforeToolFn>),
+    /// Runs on the agent around an MCP tool invocation.
+    #[cfg(feature = "mcp")]
+    OnMcpCall(Box<dyn OnMcpCallFn>),
     /// Runs after every tool call, yielding a reference to the tool call and a mutable result
     AfterTool(Box<dyn AfterToolFn>),
     /// Runs after all tools have completed and a single completion has been made
@@ -234,6 +254,19 @@ impl<F> AfterCompletionFn for F where
     F: for<'a> Fn(
             &'a mut Agent,
             &mut ChatCompletionResponse,
+        ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>
+        + Send
+        + Sync
+        + DynClone
+{
+}
+
+#[cfg(feature = "mcp")]
+impl<F> OnMcpCallFn for F where
+    F: for<'a> Fn(
+            &'a mut Agent,
+            &'a ToolCall,
+            crate::mcp::McpCall<'a>,
         ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>
         + Send
         + Sync
