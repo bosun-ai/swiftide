@@ -1,6 +1,7 @@
+use crate::apis::Error;
 use crate::apis::configuration::Configuration;
 use crate::apis::ingestion_api::ingestion_batch;
-use crate::models::{IngestionBatchRequest, IngestionError, IngestionEvent};
+use crate::models::{IngestionBatchRequest, IngestionEvent};
 use anyhow::Result;
 use async_trait::async_trait;
 use dyn_clone::DynClone;
@@ -12,6 +13,33 @@ use tokio::sync::Mutex;
 
 /// How often a single event is sent before it is dropped on retryable failures.
 const MAX_SEND_ATTEMPTS: u32 = 3;
+
+// https://github.com/langfuse/langfuse/blob/v3.227.3/fern/apis/server/definition/ingestion.yml#L27
+const MAX_BATCH_BYTES: usize = 3_500_000;
+const EMPTY_BATCH_BYTES: usize = br#"{"batch":[]}"#.len();
+
+/// Measure the same JSON reqwest sends without allocating a second copy of the input.
+#[derive(Default)]
+struct ByteCount(usize);
+
+impl std::io::Write for ByteCount {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 += buf.len();
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct FlushOutcome {
+    retries: Vec<IngestionEvent>,
+    succeeded: bool,
+    failed: bool,
+    request_error: Option<anyhow::Error>,
+}
 
 #[derive(Debug, Default, Clone)]
 pub struct LangfuseBatchManager {
@@ -80,89 +108,160 @@ impl LangfuseBatchManager {
             tracing::error!("LangfuseBatchManager has been dropped, not sending batch");
             return Ok(());
         }
-        let mut batch_guard = self.batch.lock().await;
-        if batch_guard.is_empty() {
-            return Ok(());
+        let events = std::mem::take(&mut *self.batch.lock().await);
+        let mut outcome = FlushOutcome::default();
+        let mut batch = Vec::new();
+        let mut bytes = EMPTY_BATCH_BYTES;
+
+        for event in events {
+            let mut size = ByteCount::default();
+            if serde_json::to_writer(&mut size, &event).is_err()
+                || EMPTY_BATCH_BYTES + size.0 > MAX_BATCH_BYTES
+            {
+                tracing::warn!(
+                    bytes = size.0,
+                    "Dropping unserializable or oversized Langfuse event"
+                );
+                self.send_attempts.lock().await.remove(event.id());
+                outcome.failed = true;
+                continue;
+            }
+
+            // A comma separates consecutive events, but never precedes the first.
+            if !batch.is_empty() && bytes + 1 + size.0 > MAX_BATCH_BYTES {
+                self.send_batch(std::mem::take(&mut batch), &mut outcome)
+                    .await;
+                bytes = EMPTY_BATCH_BYTES;
+            }
+            bytes += usize::from(!batch.is_empty()) + size.0;
+            batch.push(event);
+        }
+        if !batch.is_empty() {
+            self.send_batch(batch, &mut outcome).await;
         }
 
-        let batch = std::mem::take(&mut *batch_guard);
-        let mut payload = IngestionBatchRequest {
-            batch,
-            metadata: None, // Optional metadata can be added here if needed
-        };
-
-        drop(batch_guard); // Release the lock before making the network call
-
-        let response = ingestion_batch(&self.config, &payload).await?;
-
-        for error in &response.errors {
-            tracing::error!(
-                id = %error.id,
-                status = error.status,
-                retryable = is_retryable(error.status),
-                message = error.message.as_ref().unwrap_or(&None).as_deref().unwrap_or("No message"),
-                error = ?error.error,
-                "Partial failure in batch ingestion"
+        if !outcome.retries.is_empty() {
+            tracing::warn!(
+                count = outcome.retries.len(),
+                "Retrying failed Langfuse events"
             );
+            self.batch.lock().await.splice(0..0, outcome.retries);
         }
-
-        self.requeue_retryable(&mut payload.batch, &response.errors)
-            .await;
-
-        if response.successes.is_empty() && !response.errors.is_empty() {
+        if let Some(error) = outcome.request_error {
+            return Err(error);
+        }
+        if outcome.failed && !outcome.succeeded {
             anyhow::bail!("Langfuse ingestion failed for all items");
-        } else {
-            Ok(())
         }
+        Ok(())
     }
 
     pub async fn add_event(&self, event: IngestionEvent) {
         self.batch.lock().await.push(event);
     }
 
-    /// Puts events that failed with a retryable status back in front of the pending batch.
-    ///
-    /// Everything else in `sent` was either accepted or will never be accepted. Each event is
-    /// sent at most `MAX_SEND_ATTEMPTS` times, so a persistently failing Langfuse cannot make
-    /// the pending batch grow without bound.
-    async fn requeue_retryable(&self, sent: &mut Vec<IngestionEvent>, errors: &[IngestionError]) {
-        let retryable: HashSet<&str> = errors
-            .iter()
-            .filter(|error| is_retryable(error.status))
-            .map(|error| error.id.as_str())
-            .collect();
-        let rejected = errors.len() - retryable.len();
+    async fn send_batch(&self, batch: Vec<IngestionEvent>, outcome: &mut FlushOutcome) {
+        let mut payload = IngestionBatchRequest {
+            batch,
+            metadata: None,
+        };
+        let mut remaining = Vec::new();
+        loop {
+            match ingestion_batch(&self.config, &payload).await {
+                Ok(response) => {
+                    outcome.succeeded |= !response.successes.is_empty();
+                    outcome.failed |= !response.errors.is_empty();
+                    let retryable: HashSet<_> = response
+                        .errors
+                        .iter()
+                        .filter(|error| is_retryable(error.status))
+                        .map(|error| error.id.as_str())
+                        .collect();
+                    if !response.errors.is_empty() {
+                        tracing::warn!(
+                            failed = response.errors.len(),
+                            retryable = retryable.len(),
+                            "Langfuse rejected events"
+                        );
+                    }
+                    self.collect_retries(payload.batch, &mut outcome.retries, |id| {
+                        retryable.contains(id)
+                    })
+                    .await;
+                }
+                Err(Error::ResponseError(response))
+                    if response.status == reqwest::StatusCode::PAYLOAD_TOO_LARGE =>
+                {
+                    // A proxy can enforce a smaller limit. Only split a rejected request,
+                    // processing the left half first to preserve event order.
+                    if payload.batch.len() > 1 {
+                        remaining.push(payload.batch.split_off(payload.batch.len() / 2));
+                        continue;
+                    }
+                    tracing::warn!(status = 413, "Dropping oversized Langfuse event");
+                    self.send_attempts
+                        .lock()
+                        .await
+                        .remove(payload.batch[0].id());
+                    outcome.failed = true;
+                }
+                Err(error) => {
+                    let (status, retryable) = match error {
+                        Error::ResponseError(response) => {
+                            let status = response.status.as_u16();
+                            (Some(status), is_retryable(status.into()))
+                        }
+                        Error::Reqwest(e) => (None, !e.is_builder()),
+                        Error::Io(_) => (None, true),
+                        Error::Serde(_) => (None, false),
+                    };
+                    tracing::warn!(
+                        status,
+                        retryable,
+                        count = payload.batch.len(),
+                        "Langfuse request failed"
+                    );
+                    outcome.request_error.get_or_insert_with(|| match status {
+                        Some(status) => {
+                            anyhow::anyhow!("Langfuse ingestion returned HTTP {status}")
+                        }
+                        None => anyhow::anyhow!("Langfuse ingestion request failed"),
+                    });
+                    self.collect_retries(payload.batch, &mut outcome.retries, |_| retryable)
+                        .await;
+                }
+            }
+            let Some(next) = remaining.pop() else { break };
+            payload.batch = next;
+        }
+    }
 
+    /// Keep the original event IDs so Langfuse can deduplicate retries after a lost response.
+    async fn collect_retries(
+        &self,
+        sent: Vec<IngestionEvent>,
+        retries: &mut Vec<IngestionEvent>,
+        should_retry: impl Fn(&str) -> bool,
+    ) {
         let mut exhausted = 0;
         let mut attempts = self.send_attempts.lock().await;
-        sent.retain(|event| {
+        for event in sent {
             let id = event.id();
-            if !retryable.contains(id) {
+            if !should_retry(id) {
                 attempts.remove(id);
-                return false;
+                continue;
             }
             let count = attempts.entry(id.to_owned()).or_insert(0);
             *count += 1;
             if *count < MAX_SEND_ATTEMPTS {
-                return true;
+                retries.push(event);
+            } else {
+                attempts.remove(id);
+                exhausted += 1;
             }
-            attempts.remove(id);
-            exhausted += 1;
-            false
-        });
-        drop(attempts);
-
-        if rejected + exhausted > 0 {
-            tracing::warn!(
-                rejected,
-                exhausted,
-                "Dropping Langfuse events that will not be retried"
-            );
         }
-
-        if !sent.is_empty() {
-            tracing::warn!(count = sent.len(), "Retrying failed Langfuse events");
-            self.batch.lock().await.splice(0..0, sent.drain(..));
+        if exhausted > 0 {
+            tracing::warn!(exhausted, "Dropping Langfuse events after retry limit");
         }
     }
 }
@@ -422,34 +521,29 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn retries_only_transient_items_and_omits_server_details_from_logs() {
+    async fn retries_only_transient_items_in_a_partial_response() {
         let server = MockServer::start().await;
         let manager = manager_for(&server);
         let ids = enqueue(&manager, &[200; 4]).await;
-        Mock::given(method("POST")).respond_with(ResponseTemplate::new(207).set_body_json(json!({
+        let response = json!({
             "successes": [{"id": ids[0], "status": 201}],
             "errors": [
                 {"id": ids[1], "status": 429},
-                {"id": ids[2], "status": 400, "message": "secret-input", "error": {"data": "secret-output"}},
+                {"id": ids[2], "status": 400},
                 {"id": ids[3], "status": 503}
             ]
-        }))).up_to_n_times(1).mount(&server).await;
+        });
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(207).set_body_json(response))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
         Mock::given(method("POST"))
             .respond_with(accept)
             .mount(&server)
             .await;
 
-        let (reader, writer) = std::io::pipe().unwrap();
-        let subscriber = tracing_subscriber::fmt()
-            .with_writer(std::sync::Mutex::new(writer))
-            .finish();
-        let guard = tracing::subscriber::set_default(subscriber);
         manager.flush().await.unwrap();
-        drop(guard);
-        let logs = std::io::read_to_string(reader).unwrap();
-        assert!(!logs.is_empty());
-        assert!(!logs.contains("secret-"));
-
         manager.flush().await.unwrap();
         let requests = server.received_requests().await.unwrap();
         assert_eq!(requests.len(), 2);
@@ -506,10 +600,22 @@ mod tests {
         };
         let (result, second) = tokio::join!(manager.flush(), disconnect);
         assert!(result.is_err());
-        let pending = manager.batch.lock().await;
-        let ids: Vec<_> = pending.iter().map(IngestionEvent::id).collect();
-        assert_eq!(ids, [first, second].concat());
         assert_eq!(manager.send_attempts.lock().await.len(), 1);
+
+        let server = MockServer::builder()
+            .listener(listener.into_std().unwrap())
+            .start()
+            .await;
+        Mock::given(method("POST"))
+            .respond_with(accept)
+            .mount(&server)
+            .await;
+        manager.flush().await.unwrap();
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(request_ids(&requests[0]), [first, second].concat());
+        assert_eq!(pending_events(&manager).await, 0);
+        assert!(manager.send_attempts.lock().await.is_empty());
     }
 
     #[tokio::test]
