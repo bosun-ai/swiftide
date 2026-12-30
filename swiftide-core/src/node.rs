@@ -365,23 +365,6 @@ mod tests {
     use test_case::test_case;
 
     #[test]
-    fn ids_match_stored_v3_keys_even_for_binary_paths_and_mutated_nodes() {
-        use std::os::unix::ffi::OsStringExt as _;
-        let mut node = Node::<Vec<u8>>::default();
-        for size in [0, 1, 39, 40, 47, 48, 63, 64, 65, 4096] {
-            node.chunk = vec![0xff; size];
-            for path in [Vec::new(), b"docs/file".to_vec(), vec![0xff, 0x80]] {
-                node.path = std::ffi::OsString::from_vec(path.clone()).into();
-                let input = [path.as_slice(), node.chunk.as_slice()].concat();
-                assert_eq!(
-                    node.id(),
-                    uuid::Uuid::new_v3(&uuid::Uuid::NAMESPACE_OID, &input)
-                );
-            }
-        }
-    }
-
-    #[test]
     fn text_identity_survives_storage_without_changing_embedding_inputs() {
         let mut node = TextNode::new("source text");
         node.embed_mode = EmbedMode::Both;
@@ -505,6 +488,23 @@ mod tests {
 
         let no_outputs: Vec<_> = source.into_chunks(Vec::<String>::new()).collect();
         assert!(no_outputs.is_empty());
+    }
+
+    #[test]
+    fn ids_match_stored_v3_keys_even_for_binary_paths_and_mutated_nodes() {
+        use std::os::unix::ffi::OsStringExt as _;
+        let mut node = Node::<Vec<u8>>::default();
+        for size in [0, 1, 39, 40, 47, 48, 63, 64, 65, 4096] {
+            node.chunk = vec![0xff; size];
+            for path in [Vec::new(), b"docs/file".to_vec(), vec![0xff, 0x80]] {
+                node.path = std::ffi::OsString::from_vec(path.clone()).into();
+                let input = [path.as_slice(), node.chunk.as_slice()].concat();
+                assert_eq!(
+                    node.id(),
+                    uuid::Uuid::new_v3(&uuid::Uuid::NAMESPACE_OID, &input)
+                );
+            }
+        }
     }
 
     #[test]
