@@ -15,7 +15,10 @@ use tracing::Instrument;
 use std::{
     collections::{HashMap, HashSet},
     pin::Pin,
-    sync::{Arc, Mutex as StdMutex},
+    sync::{
+        Arc, Mutex as StdMutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -127,12 +130,33 @@ type DynNodeCacheSet =
 /// [`Pipeline::run`] sees failures recorded by either side.
 #[derive(Default)]
 struct FailedIds {
+    tracking: AtomicBool,
     own: StdMutex<HashSet<Uuid>>,
     linked: StdMutex<Vec<Arc<FailedIds>>>,
 }
 
 impl FailedIds {
+    // Configure the whole graph before polling any upstream stage. Caches may
+    // have been added after the failing stage or on the other side of a merge.
+    fn start_tracking(root: &Arc<Self>) {
+        let mut stack = vec![root.clone()];
+        let mut visited = HashSet::new();
+        while let Some(node) = stack.pop() {
+            if visited.insert(Arc::as_ptr(&node)) {
+                node.tracking.store(true, Ordering::Relaxed);
+                let linked = node
+                    .linked
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                stack.extend(linked.iter().cloned());
+            }
+        }
+    }
+
     fn record(&self, ids: &[Uuid]) {
+        if !self.tracking.load(Ordering::Relaxed) {
+            return;
+        }
         self.own
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -756,6 +780,9 @@ impl<T: Chunk> Pipeline<T> {
     where
         P: Fn(&Result<Node<T>>) -> bool + Send + Sync + 'static,
     {
+        // This dispatcher polls immediately, before either branch has finished
+        // configuring its caches. Preserve failures for either future consumer.
+        FailedIds::start_tracking(&self.failed_ids);
         let predicate = Arc::new(predicate);
 
         let (left_tx, left_rx) = mpsc::channel(1000);
@@ -1041,6 +1068,9 @@ impl<T: Chunk> Pipeline<T> {
 
         let mut total_nodes = 0u64;
         let mut completed_ids = HashSet::new();
+        if !self.node_caches.is_empty() {
+            FailedIds::start_tracking(&self.failed_ids);
+        }
 
         while let Some(node) = self.stream.try_next().await? {
             total_nodes += 1;
@@ -1170,6 +1200,37 @@ mod tests {
         let expected = HashSet::from([(1, id)]);
         assert_eq!(PassedCacheIds::finish(passes.clone()), expected);
         assert_eq!(PassedCacheIds::finish(passes), expected);
+    }
+
+    #[tokio::test]
+    async fn filtered_errors_without_a_cache_do_not_retain_sources() {
+        let pipeline = Pipeline::from_stream(vec![TextNode::from("failed")])
+            .then(|_: TextNode| -> Result<TextNode> { anyhow::bail!("failed") })
+            .filter_errors()
+            .then_store_with(MemoryStorage::default());
+        let failures = pipeline.failed_ids.clone();
+        assert_eq!(pipeline.run().await.unwrap().nodes_stored, 0);
+        assert!(failures.own.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn cache_after_merge_observes_earlier_filtered_failures() {
+        let node = TextNode::from("same source");
+        let failed = Pipeline::from_stream(vec![node.clone()])
+            .then(|_: TextNode| -> Result<TextNode> { anyhow::bail!("failed") })
+            .filter_errors();
+        let mut cache = MockNodeCache::new();
+        cache.expect_name().returning(|| "test_cache");
+        cache.expect_get().times(1).returning(|_| false);
+        cache.expect_set_by_id().times(0);
+        let stats = Pipeline::from_stream(vec![node])
+            .merge(failed)
+            .filter_cached(cache)
+            .then_store_with(MemoryStorage::default())
+            .run()
+            .await
+            .unwrap();
+        assert_eq!(stats.nodes_stored, 1);
     }
 
     /// Tests a simple run of the indexing pipeline.
