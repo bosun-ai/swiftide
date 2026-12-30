@@ -1,4 +1,4 @@
-use super::{Filter, McpClient, resources};
+use super::{Filter, Invocation, McpClient, call::Identity, resources};
 use anyhow::{Context as _, Result, ensure};
 use async_trait::async_trait;
 use rmcp::{
@@ -83,7 +83,7 @@ impl<H: Service<RoleClient>> McpClient<H> {
 
 #[derive(Clone)]
 enum Action {
-    Call { original: String, wrapped: bool },
+    Call { wrapped: bool },
     List,
     Templates,
     Read,
@@ -93,6 +93,7 @@ struct AgentTool<H: Service<RoleClient>> {
     client: McpClient<H>,
     spec: ToolSpec,
     action: Action,
+    invocation: Invocation,
 }
 
 impl<H: Service<RoleClient>> Clone for AgentTool<H> {
@@ -101,6 +102,7 @@ impl<H: Service<RoleClient>> Clone for AgentTool<H> {
             client: self.client.clone(),
             spec: self.spec.clone(),
             action: self.action.clone(),
+            invocation: self.invocation.clone(),
         }
     }
 }
@@ -181,13 +183,32 @@ impl<H: Service<RoleClient>> ToolBox for McpClient<H> {
         let prefix = self.name();
         let mut tools = Vec::new();
         let mut names = HashSet::new();
-        let mut register = |spec: ToolSpec, action: Action| -> Result<()> {
+        let mut register = |spec: ToolSpec,
+                            action: Action,
+                            tool: String,
+                            metadata: Option<JsonObject>|
+         -> Result<()> {
             ensure!(
                 names.insert(spec.name.clone()),
                 "MCP tools conflict after renaming: {}",
                 spec.name
             );
+            let method = match action {
+                Action::Call { .. } => "tools/call",
+                Action::List => "resources/list",
+                Action::Templates => "resources/templates/list",
+                Action::Read => "resources/read",
+            };
             tools.push(Box::new(AgentTool {
+                invocation: Invocation {
+                    identity: Arc::new(Identity {
+                        server: prefix.to_string(),
+                        tool,
+                        method,
+                        metadata,
+                    }),
+                    response: None,
+                },
                 client: self.clone(),
                 spec,
                 action,
@@ -207,7 +228,12 @@ impl<H: Service<RoleClient>> ToolBox for McpClient<H> {
                 tool.description.as_deref(),
                 tool.input_schema,
             )?;
-            register(spec, Action::Call { original, wrapped })?;
+            register(
+                spec,
+                Action::Call { wrapped },
+                original,
+                tool.meta.map(|m| m.0),
+            )?;
         }
         if self.options.resources && self.supports(|caps| caps.resources.is_some()) {
             for (name, description, action) in [
@@ -234,7 +260,7 @@ impl<H: Service<RoleClient>> ToolBox for McpClient<H> {
                         "required": ["uri"]
                     }))?);
                 }
-                register(builder.build()?, action)?;
+                register(builder.build()?, action, name.into(), None)?;
             }
         }
         Ok(tools)
@@ -245,6 +271,9 @@ impl<H: Service<RoleClient>> ToolBox for McpClient<H> {
 impl<H: Service<RoleClient>> Tool for AgentTool<H> {
     fn name(&self) -> Cow<'_, str> {
         self.spec.name.as_str().into()
+    }
+    fn invocation_state(&mut self) -> Option<&mut (dyn std::any::Any + Send + Sync)> {
+        Some(&mut self.invocation)
     }
     fn tool_spec(&self) -> ToolSpec {
         self.spec.clone()
@@ -261,13 +290,15 @@ impl<H: Service<RoleClient>> Tool for AgentTool<H> {
                 .with_context(|| format!("Expected string argument {key}"))
         };
         let text = match &self.action {
-            Action::Call { original, wrapped } => {
+            Action::Call { wrapped } => {
+                let original = &self.invocation.identity.tool;
                 let arguments = if *wrapped {
                     Some(serde_json::from_str(field("arguments")?)?)
                 } else {
                     args
                 };
-                let result = self.client.call_tool(original, arguments).await?;
+                let mut result = self.client.call_tool(original, arguments).await?;
+                self.invocation.record(result.meta.take().map(|m| m.0));
                 let failed = result.is_error.unwrap_or_default();
                 let text = render(result);
                 if failed {
@@ -293,15 +324,16 @@ impl<H: Service<RoleClient>> Tool for AgentTool<H> {
                 }
                 serde_json::to_string(&templates)?
             }
-            Action::Read => self
-                .client
-                .read_resource(field("uri")?)
-                .await?
-                .contents
-                .into_iter()
-                .map(resources::render)
-                .collect::<Vec<_>>()
-                .join("\n"),
+            Action::Read => {
+                let result = self.client.read_resource(field("uri")?).await?;
+                self.invocation.record(result.meta.map(|m| m.0));
+                result
+                    .contents
+                    .into_iter()
+                    .map(resources::render)
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            }
         };
         Ok(ToolOutput::text(text))
     }

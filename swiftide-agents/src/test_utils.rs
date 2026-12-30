@@ -334,6 +334,20 @@ impl MockHook {
         }
     }
 
+    #[cfg(feature = "mcp")]
+    #[allow(clippy::missing_panics_doc)]
+    pub fn on_mcp_call_fn(&self) -> impl crate::hooks::OnMcpCallFn + use<> {
+        let called = Arc::clone(&self.called);
+        move |_: &mut Agent, _, _| {
+            let called = Arc::clone(&called);
+            Box::pin(async move {
+                let mut called = called.lock().unwrap();
+                *called += 1;
+                Ok(())
+            })
+        }
+    }
+
     #[allow(clippy::missing_panics_doc)]
     pub fn after_tool_fn(&self) -> impl AfterToolFn + use<> {
         let called = Arc::clone(&self.called);

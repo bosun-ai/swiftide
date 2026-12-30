@@ -101,6 +101,10 @@ impl Tool for PrefixedTool {
         self.name.as_str().into()
     }
 
+    fn invocation_state(&mut self) -> Option<&mut (dyn std::any::Any + Send + Sync)> {
+        self.tool.invocation_state()
+    }
+
     fn tool_spec(&self) -> ToolSpec {
         ToolSpec {
             name: self.name.clone(),

@@ -82,8 +82,16 @@ async fn parallel_executions_keep_their_own_results_for_the_same_call_id() {
         &payment,
         Some(Box::new(first_charge.clone())),
         context.clone(),
+        #[cfg(feature = "mcp")]
+        None,
     );
-    second.dispatch(&payment, Some(Box::new(second_charge.clone())), context);
+    second.dispatch(
+        &payment,
+        Some(Box::new(second_charge.clone())),
+        context,
+        #[cfg(feature = "mcp")]
+        None,
+    );
     tokio::join!(
         first_charge.started.notified(),
         second_charge.started.notified()

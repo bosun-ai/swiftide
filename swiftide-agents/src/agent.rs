@@ -272,6 +272,13 @@ impl AgentBuilder {
         self.add_hook(Hook::BeforeTool(Box::new(hook)))
     }
 
+    /// Intercept agent calls to [`crate::mcp::McpClient`] tools.
+    /// See [`crate::mcp::McpCall`] for approval and result handling.
+    #[cfg(feature = "mcp")]
+    pub fn on_mcp_call(&mut self, hook: impl crate::hooks::OnMcpCallFn + 'static) -> &mut Self {
+        self.add_hook(Hook::OnMcpCall(Box::new(hook)))
+    }
+
     /// Add a hook that runs after each completion, before tool invocation and/or new messages.
     pub fn after_completion(&mut self, hook: impl AfterCompletionFn + 'static) -> &mut Self {
         self.add_hook(Hook::AfterCompletion(Box::new(hook)))

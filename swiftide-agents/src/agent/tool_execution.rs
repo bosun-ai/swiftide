@@ -99,8 +99,72 @@ impl Agent {
         Ok(true)
     }
 
+    async fn dispatch_tool(
+        &mut self,
+        execution: &mut ToolExecution,
+        key: &ExecutionKey,
+        call: &ToolCall,
+    ) {
+        let tool = self
+            .tools()
+            .iter()
+            .find(|t| t.name() == call.name())
+            .cloned();
+        let context = Arc::clone(&self.context);
+        invoke_hooks!(BeforeTool, self, call);
+        #[cfg(feature = "mcp")]
+        let (tool, mcp) = {
+            let mut tool = tool;
+            let mcp = if self
+                .hooks
+                .iter()
+                .any(|hook| matches!(hook, Hook::OnMcpCall(_)))
+            {
+                tool.as_deref_mut()
+                    .and_then(crate::mcp::Invocation::prepare)
+            } else {
+                None
+            };
+            if let Some(invocation) = &mcp {
+                let feedback = context.has_received_feedback(call).await;
+                let mut output = None;
+                if matches!(feedback, Some(ToolFeedback::Refused { .. })) {
+                    output = Some(ToolOutput::text("MCP call refused"));
+                } else {
+                    invoke_hooks!(
+                        OnMcpCall, self, call, invocation.before(feedback.as_ref(), &mut output);
+                        on_error { output = Some(ToolOutput::fail("MCP call blocked by hook")); }
+                        ; until output.is_some()
+                    );
+                }
+                if let Some(output) = output {
+                    execution.tools.insert(
+                        key.clone(),
+                        DispatchedTool::Finished(ToolResult {
+                            requested_feedback: output.is_feedback_required(),
+                            output: Ok(output),
+                            span: tracing::Span::current(),
+                            next_hook: 0,
+                            mcp: None,
+                            next_mcp_hook: 0,
+                        }),
+                    );
+                    return;
+                }
+            }
+            (tool, mcp)
+        };
+        execution.dispatch(
+            key,
+            tool,
+            context,
+            #[cfg(feature = "mcp")]
+            mcp,
+        );
+    }
+
     /// Hooks need the live agent. Keep that dependency here, outside the batch.
-    pub(super) async fn run_tools<'a>(
+    pub(crate) async fn run_tools<'a>(
         &mut self,
         calls: &'a [ToolCall],
     ) -> Result<Vec<&'a ToolCall>, AgentError> {
@@ -126,20 +190,24 @@ impl Agent {
             .collect();
         for (call, key) in calls.iter().zip(&keys) {
             if execution.needs_dispatch(key) {
-                let tool = agent
-                    .tools()
-                    .iter()
-                    .find(|t| t.name() == call.name())
-                    .cloned();
-                let context = Arc::clone(&agent.context);
-                invoke_hooks!(BeforeTool, *agent, call);
-                execution.dispatch(key, tool, context);
+                agent.dispatch_tool(execution, key, call).await;
             }
         }
 
         let mut feedback = Vec::new();
         for (call, key) in calls.iter().zip(keys) {
             let result = execution.join(&key).await?;
+            #[cfg(feature = "mcp")]
+            if let Some(invocation) = &result.mcp {
+                invoke_hooks!(
+                    OnMcpCall from result.next_mcp_hook, *agent, call, invocation.after(&mut result.output);
+                    on_error {
+                        result.output = Ok(ToolOutput::fail("MCP result blocked by hook"));
+                        break;
+                    }
+                );
+                result.mcp = None;
+            }
             invoke_hooks!(AfterTool from result.next_hook, *agent, call, &mut result.output);
             let (output, failure) = result.message(call, agent.context()).await;
             let awaiting_feedback = output.is_feedback_required() && !result.requested_feedback;
@@ -186,6 +254,10 @@ struct ToolResult {
     span: tracing::Span,
     output: Result<ToolOutput, ToolError>,
     next_hook: usize,
+    #[cfg(feature = "mcp")]
+    mcp: Option<crate::mcp::Invocation>,
+    #[cfg(feature = "mcp")]
+    next_mcp_hook: usize,
     requested_feedback: bool,
 }
 
@@ -316,6 +388,7 @@ impl ToolExecution {
         key: &ExecutionKey,
         tool: Option<Box<dyn Tool>>,
         context: Arc<dyn AgentContext>,
+        #[cfg(feature = "mcp")] mcp: Option<crate::mcp::Invocation>,
     ) {
         let tool_call = Arc::clone(&key.0);
         if tool.is_some() {
@@ -343,6 +416,10 @@ impl ToolExecution {
                     output,
                     span,
                     next_hook: 0,
+                    #[cfg(feature = "mcp")]
+                    mcp,
+                    #[cfg(feature = "mcp")]
+                    next_mcp_hook: 0,
                 }
             }
             .instrument(tool_span),

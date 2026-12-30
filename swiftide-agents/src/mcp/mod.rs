@@ -67,6 +67,9 @@
 //! }
 //! # Ok(()) }
 //! ```
+mod call;
+pub(crate) use call::Invocation;
+pub use call::McpCall;
 #[cfg(test)]
 mod interop;
 pub(crate) mod legacy;
