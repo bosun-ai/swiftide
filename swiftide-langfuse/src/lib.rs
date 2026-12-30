@@ -1,3 +1,6 @@
+#![allow(deprecated, reason = "Maintain the legacy integration until removal")]
+//! Deprecated. Use the Swiftide otel feature and an application-owned OTLP exporter.
+//!
 //! Provides a Langfuse integration for Swiftide
 //!
 //! Agents and completion traits will report their input, output, and usage to langfuse.

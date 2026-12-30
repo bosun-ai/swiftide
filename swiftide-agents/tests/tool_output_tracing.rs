@@ -88,7 +88,14 @@ async fn traces_tool_output_as_it_ends_up_in_history() {
         .query_once("Hello")
         .await
         .unwrap();
-    assert_eq!(traced.take(), ["truncated"]);
+    if cfg!(feature = "langfuse") {
+        assert_eq!(traced.take(), ["truncated"]);
+    } else {
+        assert!(
+            traced.take().is_empty(),
+            "ordinary tracing must omit tool content"
+        );
+    }
 
     // A failed tool call is traced as the failure the LLM gets to see
     let mock_tool = MockTool::default();
@@ -102,10 +109,14 @@ async fn traces_tool_output_as_it_ends_up_in_history() {
         .query_once("Hello")
         .await
         .unwrap();
-    assert_eq!(
-        traced.take(),
-        ["Tool call failed: arguments for tool failed to parse: missing"]
-    );
+    if cfg!(feature = "langfuse") {
+        assert_eq!(
+            traced.take(),
+            ["Tool call failed: arguments for tool failed to parse: missing"]
+        );
+    } else {
+        assert!(traced.take().is_empty());
+    }
 
     let mock_llm = MockChatCompletion::new();
     mock_llm.expect_complete(
@@ -119,8 +130,12 @@ async fn traces_tool_output_as_it_ends_up_in_history() {
         .query_once("Hello")
         .await
         .unwrap();
-    assert_eq!(
-        traced.take(),
-        ["Tool call failed: Unknown tool 'unavailable'. Use an available tool."]
-    );
+    if cfg!(feature = "langfuse") {
+        assert_eq!(
+            traced.take(),
+            ["Tool call failed: Unknown tool 'unavailable'. Use an available tool."]
+        );
+    } else {
+        assert!(traced.take().is_empty());
+    }
 }

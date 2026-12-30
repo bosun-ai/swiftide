@@ -43,7 +43,8 @@ impl<H: Service<RoleClient>> McpClient<H> {
         if !self.supports(|caps| caps.tools.is_some()) {
             return Ok(vec![]);
         }
-        self.request(self.service.list_all_tools()).await
+        self.request("tools/list", "tools/list", self.service.list_all_tools())
+            .await
     }
 
     /// Call a tool by its original name with an optional JSON object of arguments.
@@ -77,7 +78,12 @@ impl<H: Service<RoleClient>> McpClient<H> {
         );
         let mut params = CallToolRequestParams::new(name.into());
         params.arguments = arguments;
-        self.request(self.service.call_tool(params)).await
+        self.request(
+            "tools/call",
+            format!("tools/call {}", params.name),
+            self.service.call_tool(params),
+        )
+        .await
     }
 }
 

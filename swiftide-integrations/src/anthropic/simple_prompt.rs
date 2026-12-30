@@ -21,82 +21,75 @@ impl SimplePrompt for Anthropic {
         &self,
         prompt: swiftide_core::prompt::Prompt,
     ) -> Result<String, LanguageModelError> {
-        let span = swiftide_core::telemetry::model_span("anthropic", Some(self.default_options.prompt_model.as_str()), None, false);
+        let span = swiftide_core::telemetry::model_span(
+            "anthropic",
+            Some(self.default_options.prompt_model.as_str()),
+            None,
+            false,
+        );
         swiftide_core::telemetry::request(span, async {
-        let model = &self.default_options.prompt_model;
+            let model = &self.default_options.prompt_model;
 
-        let request = CreateMessagesRequestBuilder::default()
-            .model(model)
-            .messages(vec![prompt.render()?.into()])
-            .build()
-            .map_err(LanguageModelError::permanent)?;
+            let request = CreateMessagesRequestBuilder::default()
+                .model(model)
+                .messages(vec![prompt.render()?.into()])
+                .build()
+                .map_err(LanguageModelError::permanent)?;
 
-        tracing::debug!(
-            model = &model,
-            messages =
-                serde_json::to_string_pretty(&request).map_err(LanguageModelError::permanent)?,
-            "[SimplePrompt] Request to anthropic"
-        );
+            let response = self.client.messages().create(request).await.map_err(|e| {
+                match &e {
+                    AnthropicError::NetworkError(_) => LanguageModelError::TransientError(e.into()),
+                    // TODO: The Rust Anthropic client is not documented well, we should figure out
+                    // which of these errors are client errors and which are server errors.
+                    // And which would be the ContextLengthExceeded error
+                    // For now, we'll just map all of them to client errors so we get feedback.
+                    _ => LanguageModelError::PermanentError(e.into()),
+                }
+            })?;
 
-        let response = self.client.messages().create(request).await.map_err(|e| {
-            match &e {
-                AnthropicError::NetworkError(_) => LanguageModelError::TransientError(e.into()),
-                // TODO: The Rust Anthropic client is not documented well, we should figure out
-                // which of these errors are client errors and which are server errors.
-                // And which would be the ContextLengthExceeded error
-                // For now, we'll just map all of them to client errors so we get feedback.
-                _ => LanguageModelError::PermanentError(e.into()),
+            if let Some(usage) = response.usage.as_ref() {
+                let usage = Usage {
+                    prompt_tokens: usage.input_tokens.unwrap_or_default(),
+                    completion_tokens: usage.output_tokens.unwrap_or_default(),
+                    total_tokens: (usage.input_tokens.unwrap_or_default()
+                        + usage.output_tokens.unwrap_or_default()),
+                    details: None,
+                };
+
+                swiftide_core::telemetry::usage(&tracing::Span::current(), &usage);
+                if let Some(callback) = &self.on_usage {
+                    callback(&usage).await?;
+                }
+
+                #[cfg(feature = "metrics")]
+                {
+                    emit_usage(
+                        model,
+                        usage.prompt_tokens.into(),
+                        usage.completion_tokens.into(),
+                        usage.total_tokens.into(),
+                        self.metric_metadata.as_ref(),
+                    );
+                }
             }
-        })?;
 
-        tracing::debug!(
-            response =
-                serde_json::to_string_pretty(&response).map_err(LanguageModelError::permanent)?,
-            "[SimplePrompt] Response from anthropic"
-        );
+            let content = response
+                .content
+                .filter(|content| !content.is_empty())
+                .context("No messages in response")
+                .map_err(LanguageModelError::permanent)?;
 
-        if let Some(usage) = response.usage.as_ref() {
-            let usage = Usage {
-                prompt_tokens: usage.input_tokens.unwrap_or_default(),
-                completion_tokens: usage.output_tokens.unwrap_or_default(),
-                total_tokens: (usage.input_tokens.unwrap_or_default()
-                    + usage.output_tokens.unwrap_or_default()),
-                details: None,
-            };
-
-            swiftide_core::telemetry::usage(&tracing::Span::current(), &usage);
-            if let Some(callback) = &self.on_usage {
-                callback(&usage).await?;
-            }
-
-            #[cfg(feature = "metrics")]
-            {
-                emit_usage(
-                    model,
-                    usage.prompt_tokens.into(),
-                    usage.completion_tokens.into(),
-                    usage.total_tokens.into(),
-                    self.metric_metadata.as_ref(),
-                );
-            }
-        }
-
-        let content = response
-            .content
-            .filter(|content| !content.is_empty())
-            .context("No messages in response")
-            .map_err(LanguageModelError::permanent)?;
-
-        // Thinking blocks can precede the text, so look for the first text block
-        content
-            .into_iter()
-            .find_map(|block| match block {
-                MessageContent::Text(text) => Some(text.text),
-                _ => None,
-            })
-            .context("No text in response")
-            .map_err(LanguageModelError::permanent)
-        }).await
+            // Thinking blocks can precede the text, so look for the first text block
+            content
+                .into_iter()
+                .find_map(|block| match block {
+                    MessageContent::Text(text) => Some(text.text),
+                    _ => None,
+                })
+                .context("No text in response")
+                .map_err(LanguageModelError::permanent)
+        })
+        .await
     }
 }
 

@@ -11,7 +11,11 @@ categories.workspace = true
 repository.workspace = true
 homepage.workspace = true
 
+[features]
+otel = ["dep:swiftide-otel"]
+
 [dependencies]
+swiftide-otel = { path = "../swiftide-otel", version = "0.35", optional = true }
 anyhow = { workspace = true }
 async-trait = { workspace = true }
 derive_builder = { workspace = true }

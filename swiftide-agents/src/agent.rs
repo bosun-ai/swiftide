@@ -1,5 +1,7 @@
 #![allow(dead_code)]
 mod tool_execution;
+mod usage;
+use usage::InvocationUsage;
 
 use crate::{
     default_context::DefaultContext,
@@ -131,6 +133,9 @@ pub struct Agent {
 
     #[builder(setter(skip))]
     execution: ToolExecution,
+    #[cfg(feature = "otel")]
+    #[builder(setter(skip))]
+    approval_link: Option<swiftide_otel::InvocationLink>,
 }
 
 impl Clone for Agent {
@@ -151,6 +156,8 @@ impl Clone for Agent {
             clear_default_tools: self.clear_default_tools,
             pending_user_messages: VecDeque::new(),
             execution: ToolExecution::default(),
+            #[cfg(feature = "otel")]
+            approval_link: None,
         }
     }
 }
@@ -439,11 +446,55 @@ impl Agent {
             .map_err(AgentError::MessageHistoryError)
     }
 
-    #[tracing::instrument(target="swiftide::gen_ai", skip_all, name="invoke_agent", fields(otel.name = %format_args!("invoke_agent {}", self.name()), gen_ai.operation.name="invoke_agent", gen_ai.agent.name=self.name(), otel.status_code, error.type, swiftide.stop_reason))]
+    #[tracing::instrument(
+        target = "swiftide::gen_ai",
+        skip_all,
+        name = "invoke_agent",
+        fields(
+            otel.name = %format_args!("invoke_agent {}", self.name()),
+            gen_ai.operation.name = "invoke_agent",
+            gen_ai.agent.name = self.name(),
+            otel.status_code,
+            error.type,
+            gen_ai.usage.input_tokens,
+            gen_ai.usage.output_tokens,
+            swiftide.stop_reason
+        )
+    )]
     pub(crate) async fn run_agent(
         &mut self,
         maybe_query: Option<impl Into<Prompt>>,
         just_once: bool,
+    ) -> Result<(), AgentError> {
+        #[cfg(feature = "otel")]
+        if let Some(link) = self.approval_link.take() {
+            link.link_to_current();
+        }
+        let mut usage = InvocationUsage::default();
+        let result = self
+            .run_invocation(maybe_query, just_once, &mut usage)
+            .await;
+        let span = tracing::Span::current();
+        usage.record(&span);
+        if result.is_err() {
+            span.record("error.type", "agent_error")
+                .record("otel.status_code", "ERROR");
+        }
+        #[cfg(feature = "otel")]
+        if matches!(
+            self.stop_reason(),
+            Some(StopReason::FeedbackRequired { .. })
+        ) {
+            self.approval_link = swiftide_otel::InvocationLink::current();
+        }
+        result
+    }
+
+    async fn run_invocation(
+        &mut self,
+        maybe_query: Option<impl Into<Prompt>>,
+        just_once: bool,
+        usage: &mut InvocationUsage,
     ) -> Result<(), AgentError> {
         let maybe_query = maybe_query
             .map(|q| q.into().render())
@@ -497,9 +548,8 @@ impl Agent {
                 agent.state = state::State::Stopped(StopReason::Other("Run cancelled".into()));
             }
         });
-        if let Err(err) = agent.run_loop(just_once).await {
+        if let Err(err) = agent.run_loop(just_once, usage).await {
             agent.stop_with_error(&err).await;
-            tracing::Span::current().record("error.type","agent_error").record("otel.status_code","ERROR");
             tracing::error!(error = ?err, "Agent stopped with error {err}");
             return Err(err);
         }
@@ -509,7 +559,11 @@ impl Agent {
         Ok(())
     }
 
-    async fn run_loop(&mut self, just_once: bool) -> Result<(), AgentError> {
+    async fn run_loop(
+        &mut self,
+        just_once: bool,
+        usage: &mut InvocationUsage,
+    ) -> Result<(), AgentError> {
         let mut loop_counter = 0;
 
         while self.is_running()
@@ -530,7 +584,7 @@ impl Agent {
                 continue;
             }
 
-            self.step(&messages, loop_counter).await?;
+            self.step(&messages, loop_counter, usage).await?;
 
             if just_once {
                 break;
@@ -546,18 +600,12 @@ impl Agent {
         &mut self,
         messages: &[ChatMessage],
         step_count: usize,
+        usage: &mut InvocationUsage,
     ) -> Result<(), AgentError> {
-
-
         debug!(
-            tools = ?self
-                .tools
-                .iter()
-                .map(|t| t.name())
-                .collect::<Vec<_>>()
-                ,
-            "Running completion for agent with {} new messages",
-            messages.len()
+            tools = self.tools.len(),
+            messages = messages.len(),
+            "Running completion"
         );
 
         let mut chat_completion_request = ChatCompletionRequest::builder()
@@ -568,18 +616,6 @@ impl Agent {
 
         invoke_hooks!(BeforeCompletion, self, &mut chat_completion_request);
 
-        debug!(
-            "Calling LLM with the following new messages:\n {}",
-            self.context
-                .current_new_messages()
-                .await
-                .map_err(AgentError::MessageHistoryError)?
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(",\n")
-        );
-
         let mut response = if self.streaming {
             let mut last_response = None;
             let mut stream = self.llm.complete_stream(&chat_completion_request).await;
@@ -589,7 +625,7 @@ impl Agent {
                 invoke_hooks!(OnStream, self, &response);
                 last_response = Some(response);
             }
-            tracing::trace!(?last_response, "Streaming completed");
+            tracing::trace!("Streaming completed");
             last_response.ok_or(AgentError::EmptyStream)
         } else {
             self.llm
@@ -597,6 +633,10 @@ impl Agent {
                 .await
                 .map_err(AgentError::CompletionsFailed)
         }?;
+
+        if let Some(tokens) = response.usage.as_ref() {
+            usage.include(tokens);
+        }
 
         // The arg preprocessor helps avoid common llm errors.
         // This must happen as early as possible
@@ -660,7 +700,7 @@ impl Agent {
     ///
     /// Errors if the message cannot be added to the context. With the default in memory context
     /// that is not supposed to happen.
-    #[tracing::instrument(skip_all, level="trace")]
+    #[tracing::instrument(skip_all, level = "trace")]
     pub async fn add_message(&self, mut message: ChatMessage) -> Result<(), AgentError> {
         invoke_hooks!(OnNewMessage, self, &mut message);
 
@@ -678,15 +718,18 @@ impl Agent {
         }
 
         let reason = reason.into();
-        tracing::Span::current().record("swiftide.stop_reason",match &reason {
-            StopReason::RequestedByTool(..) => "tool",
-            StopReason::AgentFailed(_) => "failed",
-            StopReason::ToolCallsOverLimit(_) => "tool_limit",
-            StopReason::FeedbackRequired{..} => "feedback_required",
-            StopReason::Error => "error",
-            StopReason::NoNewMessages => "no_messages",
-            StopReason::Other(_) => "other",
-        });
+        tracing::Span::current().record(
+            "swiftide.stop_reason",
+            match &reason {
+                StopReason::RequestedByTool(..) => "tool",
+                StopReason::AgentFailed(_) => "failed",
+                StopReason::ToolCallsOverLimit(_) => "tool_limit",
+                StopReason::FeedbackRequired { .. } => "feedback_required",
+                StopReason::Error => "error",
+                StopReason::NoNewMessages => "no_messages",
+                StopReason::Other(_) => "other",
+            },
+        );
         invoke_hooks!(OnStop, self, reason.clone(), None);
 
         if cfg!(feature = "langfuse") {

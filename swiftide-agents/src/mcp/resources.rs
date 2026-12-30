@@ -29,7 +29,12 @@ impl<H: Service<RoleClient>> McpClient<H> {
         if !self.supports(|caps| caps.resources.is_some()) {
             return Ok(vec![]);
         }
-        self.request(self.service.list_all_resources()).await
+        self.request(
+            "resources/list",
+            "resources/list",
+            self.service.list_all_resources(),
+        )
+        .await
     }
 
     /// List URI templates across all pages. Returns an empty list when resources are
@@ -41,8 +46,12 @@ impl<H: Service<RoleClient>> McpClient<H> {
         if !self.supports(|caps| caps.resources.is_some()) {
             return Ok(vec![]);
         }
-        self.request(self.service.list_all_resource_templates())
-            .await
+        self.request(
+            "resources/templates/list",
+            "resources/templates/list",
+            self.service.list_all_resource_templates(),
+        )
+        .await
     }
 
     /// Read all contents at a concrete URI, including text and binary data.
@@ -70,6 +79,8 @@ impl<H: Service<RoleClient>> McpClient<H> {
             "Server does not support resources"
         );
         self.request(
+            "resources/read",
+            "resources/read",
             self.service
                 .read_resource(ReadResourceRequestParams::new(uri)),
         )

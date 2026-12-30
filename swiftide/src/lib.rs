@@ -207,6 +207,7 @@ pub mod query {
 
 #[cfg(feature = "langfuse")]
 #[doc(inline)]
+#[deprecated(note = "Use swiftide::otel with an application-owned OTLP exporter")]
 pub use swiftide_langfuse as langfuse;
 
 /// Re-exports for macros
@@ -219,5 +220,5 @@ pub mod reexports {
     pub use ::serde_json;
 }
 
-#[cfg(feature="otel")]
+#[cfg(feature = "otel")]
 pub use swiftide_otel as otel;

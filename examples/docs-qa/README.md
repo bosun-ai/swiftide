@@ -34,9 +34,8 @@ Ask questions about a set of markdown docs, and measure how good the answers are
 - Disk space for the FastEmbed models (dense BGE small, sparse SPLADE and the BGE reranker,
   about 2.3 GB). They are downloaded on first use into `.fastembed_cache` in the working
   directory; set `FASTEMBED_CACHE_DIR` to share one cache between directories.
-- Optional, for `--langfuse`: `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` (or the
-  `LANGFUSE_INIT_PROJECT_PUBLIC_KEY` and `LANGFUSE_INIT_PROJECT_SECRET_KEY` that Langfuse's own
-  docker-compose sets), and `LANGFUSE_URL` (defaults to `http://localhost:3000`).
+- For `--trace`, start an [OpenTelemetry collector](../observability/README.md)
+  and set `OTEL_EXPORTER_OTLP_ENDPOINT` to its HTTP endpoint.
 
 Environment variables can also live in a `.env` file in the working directory.
 
@@ -92,7 +91,7 @@ exported.
 | `--model <model>` | global | `gpt-5.4-mini` (env `OPENAI_MODEL`) | Model that answers questions, and the default for the other two |
 | `--responses-api` | global | off | Use the Responses API instead of chat completions |
 | `--collection <name>` | global | `docs-qa` | Qdrant collection to index into and search |
-| `--langfuse` | global | off | Also send traces to Langfuse |
+| `--trace` | global | off | Also send traces to OpenTelemetry |
 | `--recreate` | `index` | off | Drop the collection first instead of upserting |
 | `--metadata-model <model>` | `index` | `--model` / `OPENAI_MODEL` | Model that writes chunk titles and keywords (two calls per chunk) |
 | `--questions <path>` | `eval` | bundled [`questions.yaml`](questions.yaml) | YAML list of `question` and `ground_truth`; questions must be unique |
@@ -155,7 +154,7 @@ rows back into the order of the questions file, so exports of different runs can
 | `src/judge.rs` | The claim-based LLM judge and its scores |
 | `src/models.rs` | FastEmbed models, and chat models on an OpenAI-compatible endpoint |
 | `src/render.rs` | Terminal output |
-| `src/telemetry.rs` | Logging, and the optional Langfuse layer |
+| `src/telemetry.rs` | Logging, and the optional OpenTelemetry layer |
 
 `src/retrieval.rs` exists because, in Swiftide 0.33, Qdrant retrieval returns each chunk's
 content `Debug`-quoted (wrapped in `"` with escaped newlines). The wrapper restores the original
@@ -181,4 +180,3 @@ The source is marked with mdBook anchors (`// ANCHOR: name`) for the documentati
 | `judge` | `src/judge.rs` | A templated prompt sent with `StructuredPrompt::structured_prompt` |
 | `llm` | `src/models.rs` | Swiftide's `OpenAI` client on any OpenAI-compatible endpoint (`OPENAI_BASE_URL`, `OPENAI_API_KEY`), wrapped in backoff |
 | `render` | `src/render.rs` | Printing the answer with its sources |
-| `langfuse` | `src/telemetry.rs` | Adding the Langfuse tracing layer next to terminal logging |

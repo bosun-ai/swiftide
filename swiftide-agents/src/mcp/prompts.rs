@@ -16,7 +16,12 @@ impl<H: Service<RoleClient>> McpClient<H> {
         if !self.supports(|caps| caps.prompts.is_some()) {
             return Ok(vec![]);
         }
-        self.request(self.service.list_all_prompts()).await
+        self.request(
+            "prompts/list",
+            "prompts/list",
+            self.service.list_all_prompts(),
+        )
+        .await
     }
 
     /// Resolve a selected prompt by name. Supply a JSON object of string arguments or
@@ -59,6 +64,11 @@ impl<H: Service<RoleClient>> McpClient<H> {
         );
         let mut params = GetPromptRequestParams::new(name);
         params.arguments = arguments;
-        self.request(self.service.get_prompt(params)).await
+        self.request(
+            "prompts/get",
+            format!("prompts/get {}", params.name),
+            self.service.get_prompt(params),
+        )
+        .await
     }
 }

@@ -56,129 +56,142 @@ impl<
         &self,
         request: &ChatCompletionRequest<'_>,
     ) -> Result<ChatCompletionResponse, LanguageModelError> {
-        crate::telemetry::chat(super::provider_name::<C>(), self.default_options.prompt_model.as_deref(), request, async {
-        if self.is_responses_api_enabled() {
-            return self.complete_via_responses_api(request).await;
-        }
+        crate::telemetry::chat(
+            super::provider_name::<C>(),
+            self.default_options.prompt_model.as_deref(),
+            request,
+            async {
+                if self.is_responses_api_enabled() {
+                    return self.complete_via_responses_api(request).await;
+                }
 
-        let model = self
-            .default_options
-            .prompt_model
-            .as_ref()
-            .context("Model not set")?;
+                let model = self
+                    .default_options
+                    .prompt_model
+                    .as_ref()
+                    .context("Model not set")?;
 
-        let messages = request
-            .messages()
-            .iter()
-            .filter_map(|message| message_to_openai(message).transpose())
-            .collect::<Result<Vec<_>>>()?;
+                let messages = request
+                    .messages()
+                    .iter()
+                    .filter_map(|message| message_to_openai(message).transpose())
+                    .collect::<Result<Vec<_>>>()?;
 
-        // Build the request to be sent to the OpenAI API.
-        let mut openai_request = self
-            .chat_completion_request_defaults()
-            .model(model)
-            .messages(messages)
-            .to_owned();
+                // Build the request to be sent to the OpenAI API.
+                let mut openai_request = self
+                    .chat_completion_request_defaults()
+                    .model(model)
+                    .messages(messages)
+                    .to_owned();
 
-        if !request.tools_spec().is_empty() {
-            openai_request
-                .tools(
-                    request
-                        .tools_spec()
-                        .iter()
-                        .map(tools_to_openai)
-                        .collect::<Result<Vec<_>>>()?,
-                )
-                .tool_choice(ChatCompletionToolChoiceOption::Mode(
-                    ToolChoiceOptions::Auto,
-                ));
-            if let Some(par) = self.default_options.parallel_tool_calls {
-                openai_request.parallel_tool_calls(par);
-            }
-        }
+                if !request.tools_spec().is_empty() {
+                    openai_request
+                        .tools(
+                            request
+                                .tools_spec()
+                                .iter()
+                                .map(tools_to_openai)
+                                .collect::<Result<Vec<_>>>()?,
+                        )
+                        .tool_choice(ChatCompletionToolChoiceOption::Mode(
+                            ToolChoiceOptions::Auto,
+                        ));
+                    if let Some(par) = self.default_options.parallel_tool_calls {
+                        openai_request.parallel_tool_calls(par);
+                    }
+                }
 
-        let openai_request = openai_request
-            .build()
-            .map_err(openai_error_to_language_model_error)?;
+                let openai_request = openai_request
+                    .build()
+                    .map_err(openai_error_to_language_model_error)?;
 
-        tracing::trace!(model, request = ?request, "Sending request to OpenAI");
+                let body = request_body_with_extra_body(
+                    &openai_request,
+                    &self.default_options.extra_body,
+                )?;
+                let response: CreateChatCompletionResponse = self
+                    .client
+                    .chat()
+                    .create_byot(body)
+                    .await
+                    .map_err(openai_error_to_language_model_error)?;
 
-        let body = request_body_with_extra_body(&openai_request, &self.default_options.extra_body)?;
-        let response: CreateChatCompletionResponse = self
-            .client
-            .chat()
-            .create_byot(body)
-            .await
-            .map_err(openai_error_to_language_model_error)?;
+                super::record_response(&response);
+                // Make sure the debug log is a concise one line
 
-        tracing::Span::current().record("gen_ai.response.id", &response.id).record("gen_ai.response.model",&response.model);
-        // Make sure the debug log is a concise one line
+                let mut builder = ChatCompletionResponse::builder()
+                    .maybe_message(response.choices.first().and_then(|choice| {
+                        choice
+                            .message
+                            .content
+                            .as_deref()
+                            .filter(|s| !s.is_empty())
+                            .or_else(|| choice.message.refusal.as_deref().filter(|s| !s.is_empty()))
+                            .or(choice.message.content.as_deref())
+                            .map(ToOwned::to_owned)
+                    }))
+                    .maybe_tool_calls(
+                        response
+                            .choices
+                            .first()
+                            .and_then(|choice| choice.message.tool_calls.as_ref())
+                            .map(|tool_calls| {
+                                tool_calls
+                                    .iter()
+                                    .filter_map(|tool_call| match tool_call {
+                                        ChatCompletionMessageToolCalls::Function(call) => Some(
+                                            ToolCall::builder()
+                                                .id(call.id.clone())
+                                                .args(call.function.arguments.clone())
+                                                .name(call.function.name.clone())
+                                                .build()
+                                                .expect("infallible"),
+                                        ),
+                                        ChatCompletionMessageToolCalls::Custom(_) => None,
+                                    })
+                                    .collect_vec()
+                            }),
+                    )
+                    .to_owned();
 
-        let mut builder = ChatCompletionResponse::builder()
-            .maybe_message(response.choices.first().and_then(|choice| {
-                choice
-                    .message
-                    .content
-                    .as_deref()
-                    .filter(|s| !s.is_empty())
-                    .or_else(|| choice.message.refusal.as_deref().filter(|s| !s.is_empty()))
-                    .or(choice.message.content.as_deref())
-                    .map(ToOwned::to_owned)
-            }))
-            .maybe_tool_calls(
-                response
-                    .choices
-                    .first()
-                    .and_then(|choice| choice.message.tool_calls.as_ref())
-                    .map(|tool_calls| {
-                        tool_calls
-                            .iter()
-                            .filter_map(|tool_call| match tool_call {
-                                ChatCompletionMessageToolCalls::Function(call) => Some(
-                                    ToolCall::builder()
-                                        .id(call.id.clone())
-                                        .args(call.function.arguments.clone())
-                                        .name(call.function.name.clone())
-                                        .build()
-                                        .expect("infallible"),
-                                ),
-                                ChatCompletionMessageToolCalls::Custom(_) => None,
-                            })
-                            .collect_vec()
-                    }),
-            )
-            .to_owned();
+                if let Some(usage) = &response.usage {
+                    builder.usage(Usage::from(usage));
+                }
 
-        if let Some(usage) = &response.usage {
-            builder.usage(Usage::from(usage));
-        }
+                let our_response = builder.build().map_err(LanguageModelError::from)?;
 
-        let our_response = builder.build().map_err(LanguageModelError::from)?;
+                self.track_completion(
+                    model,
+                    our_response.usage.as_ref(),
+                    Some(&openai_request),
+                    Some(&our_response),
+                );
 
-        self.track_completion(
-            model,
-            our_response.usage.as_ref(),
-            Some(&openai_request),
-            Some(&our_response),
-        );
-
-        Ok(our_response)
-        }).await
+                Ok(our_response)
+            },
+        )
+        .await
     }
 
     #[tracing::instrument(skip_all)]
     async fn complete_stream(&self, request: &ChatCompletionRequest<'_>) -> ChatCompletionStream {
-        let span = swiftide_core::telemetry::model_span(super::provider_name::<C>(), self.default_options.prompt_model.as_deref(), None, true);
+        let span = swiftide_core::telemetry::model_span(
+            super::provider_name::<C>(),
+            self.default_options.prompt_model.as_deref(),
+            None,
+            true,
+        );
         swiftide_core::telemetry::stream(span, async {
-        if self.is_responses_api_enabled() {
-            return self.complete_stream_via_responses_api(request).await;
-        }
+            if self.is_responses_api_enabled() {
+                return self.complete_stream_via_responses_api(request).await;
+            }
 
-        match self.try_complete_stream(request).await {
-            Ok(stream) => stream,
-            Err(err) => err.into(),
-        }
-        }).await
+            match self.try_complete_stream(request).await {
+                Ok(stream) => stream,
+                Err(err) => err.into(),
+            }
+        })
+        .await
     }
 }
 
@@ -242,8 +255,6 @@ impl<
             .build()
             .map_err(openai_error_to_language_model_error)?;
 
-        tracing::trace!(model = %model_name, request = ?request, "Sending request to OpenAI");
-
         let body = request_body_with_extra_body(&openai_request, &self.default_options.extra_body)?;
         let response_stream: ChatCompletionResponseStream = self
             .client
@@ -255,9 +266,10 @@ impl<
         let span = if cfg!(feature = "langfuse") {
             tracing::info_span!("stream", langfuse.type = "GENERATION")
         } else {
-            tracing::info_span!("stream")
+            tracing::Span::current()
         };
 
+        let mut first_chunk = true;
         let stream = stream::unfold(
             Some((
                 response_stream,
@@ -265,75 +277,92 @@ impl<
                 openai_request,
                 self.clone(),
             )),
-            |state| async move {
-                let (mut response_stream, mut state, tracking_request, client) = state?;
+            move |state| {
+                let first = std::mem::take(&mut first_chunk);
+                async move {
+                    let (mut response_stream, mut state, tracking_request, client) = state?;
 
-                match response_stream.next().await {
-                    Some(Ok(chunk)) => {
-                        let delta_message = chunk
-                            .choices
-                            .first()
-                            .and_then(|d| d.delta.content.as_deref());
-                        let delta_tool_calls = chunk
-                            .choices
-                            .first()
-                            .and_then(|d| d.delta.tool_calls.as_deref());
-                        let usage = chunk.usage.as_ref();
-
-                        state.append_message_delta(delta_message);
-                        if let Some(delta_tool_calls) = delta_tool_calls {
-                            for tc in delta_tool_calls {
-                                state.append_tool_call_delta(
-                                    tc.index as usize,
-                                    tc.id.as_deref(),
-                                    tc.function.as_ref().and_then(|f| f.name.as_deref()),
-                                    tc.function.as_ref().and_then(|f| f.arguments.as_deref()),
-                                );
+                    match response_stream.next().await {
+                        Some(Ok(chunk)) => {
+                            if first {
+                                tracing::Span::current()
+                                    .record("gen_ai.response.id", &chunk.id)
+                                    .record("gen_ai.response.model", &chunk.model);
                             }
-                        }
-                        if let Some(usage) = usage {
-                            let usage = Usage::from(usage);
-                            state.append_usage_delta(
-                                usage.prompt_tokens,
-                                usage.completion_tokens,
-                                usage.total_tokens,
+                            #[cfg(feature = "otel")]
+                            super::record_reasons(
+                                chunk
+                                    .choices
+                                    .iter()
+                                    .filter_map(|choice| choice.finish_reason.as_ref()),
                             );
-                            if let (Some(details), Some(state_usage)) =
-                                (usage.details, state.usage.as_mut())
-                            {
-                                state_usage.details = Some(details);
+                            let delta_message = chunk
+                                .choices
+                                .first()
+                                .and_then(|d| d.delta.content.as_deref());
+                            let delta_tool_calls = chunk
+                                .choices
+                                .first()
+                                .and_then(|d| d.delta.tool_calls.as_deref());
+                            let usage = chunk.usage.as_ref();
+
+                            state.append_message_delta(delta_message);
+                            if let Some(delta_tool_calls) = delta_tool_calls {
+                                for tc in delta_tool_calls {
+                                    state.append_tool_call_delta(
+                                        tc.index as usize,
+                                        tc.id.as_deref(),
+                                        tc.function.as_ref().and_then(|f| f.name.as_deref()),
+                                        tc.function.as_ref().and_then(|f| f.arguments.as_deref()),
+                                    );
+                                }
                             }
+                            if let Some(usage) = usage {
+                                let usage = Usage::from(usage);
+                                state.append_usage_delta(
+                                    usage.prompt_tokens,
+                                    usage.completion_tokens,
+                                    usage.total_tokens,
+                                );
+                                if let (Some(details), Some(state_usage)) =
+                                    (usage.details, state.usage.as_mut())
+                                {
+                                    state_usage.details = Some(details);
+                                }
+                            }
+
+                            let snapshot = if client.stream_full {
+                                state.clone()
+                            } else {
+                                ChatCompletionResponse {
+                                    id: state.id,
+                                    message: None,
+                                    tool_calls: None,
+                                    usage: None,
+                                    reasoning: None,
+                                    delta: state.delta.clone(),
+                                }
+                            };
+
+                            Some((
+                                Ok(snapshot),
+                                Some((response_stream, state, tracking_request, client)),
+                            ))
                         }
-
-                        let snapshot = if client.stream_full {
-                            state.clone()
-                        } else {
-                            ChatCompletionResponse {
-                                id: state.id,
-                                message: None,
-                                tool_calls: None,
-                                usage: None,
-                                reasoning: None,
-                                delta: state.delta.clone(),
-                            }
-                        };
-
-                        Some((
-                            Ok(snapshot),
-                            Some((response_stream, state, tracking_request, client)),
-                        ))
-                    }
-                    Some(Err(err)) => Some((Err(openai_error_to_language_model_error(err)), None)),
-                    None => {
-                        state.append_message_delta(None);
-                        // Final emission; track completion with the full state.
-                        client.track_completion(
-                            &tracking_request.model,
-                            state.usage.as_ref(),
-                            Some(&tracking_request),
-                            Some(&state),
-                        );
-                        Some((Ok(state), None))
+                        Some(Err(err)) => {
+                            Some((Err(openai_error_to_language_model_error(err)), None))
+                        }
+                        None => {
+                            state.append_message_delta(None);
+                            // Final emission; track completion with the full state.
+                            client.track_completion(
+                                &tracking_request.model,
+                                state.usage.as_ref(),
+                                Some(&tracking_request),
+                                Some(&state),
+                            );
+                            Some((Ok(state), None))
+                        }
                     }
                 }
             },
@@ -416,7 +445,7 @@ impl<
         let span = if cfg!(feature = "langfuse") {
             tracing::info_span!("responses_stream", langfuse.type = "GENERATION")
         } else {
-            tracing::info_span!("responses_stream")
+            tracing::Span::current()
         };
 
         let mapped_stream = responses_stream_adapter(stream, stream_full);
@@ -454,7 +483,9 @@ impl<
         R: Serialize + ?Sized,
         S: Serialize + ?Sized,
     {
-        if let Some(tokens) = usage { swiftide_core::telemetry::usage(&tracing::Span::current(), tokens); }
+        if let Some(tokens) = usage {
+            swiftide_core::telemetry::usage(&tracing::Span::current(), tokens);
+        }
         if let Some(usage) = usage {
             let cb_usage = usage.clone();
             if let Some(callback) = &self.on_usage {

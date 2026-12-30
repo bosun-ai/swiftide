@@ -693,6 +693,60 @@ pub fn openai_error_to_language_model_error(e: OpenAIError) -> LanguageModelErro
     provider_error::openai_error_to_language_model_error(e)
 }
 
+fn provider_name<C: async_openai::config::Config + Default + 'static>() -> &'static str {
+    use std::any::TypeId;
+    let client = TypeId::of::<GenericOpenAI<C>>();
+    #[cfg(feature = "groq")]
+    if client == TypeId::of::<crate::groq::Groq>() {
+        return "groq";
+    }
+    #[cfg(feature = "ollama")]
+    if client == TypeId::of::<crate::ollama::Ollama>() {
+        return "ollama";
+    }
+    #[cfg(feature = "gemini")]
+    if client == TypeId::of::<crate::gemini::Gemini>() {
+        return "gcp.gemini";
+    }
+    #[cfg(feature = "open-router")]
+    if client == TypeId::of::<crate::open_router::OpenRouter>() {
+        return "openrouter";
+    }
+    #[cfg(feature = "dashscope")]
+    if client == TypeId::of::<crate::dashscope::Dashscope>() {
+        return "dashscope";
+    }
+    if client == TypeId::of::<GenericOpenAI<AzureConfig>>() {
+        return "azure.ai.openai";
+    }
+    "openai"
+}
+
+fn record_response(response: &async_openai::types::chat::CreateChatCompletionResponse) {
+    tracing::Span::current()
+        .record("gen_ai.response.id", &response.id)
+        .record("gen_ai.response.model", &response.model);
+    #[cfg(feature = "otel")]
+    record_reasons(
+        response
+            .choices
+            .iter()
+            .filter_map(|choice| choice.finish_reason.as_ref()),
+    );
+}
+
+#[cfg(feature = "otel")]
+fn record_reasons<'a>(reasons: impl Iterator<Item = &'a async_openai::types::chat::FinishReason>) {
+    use async_openai::types::chat::FinishReason;
+    swiftide_otel::finish_reasons(reasons.map(|reason| match reason {
+        FinishReason::Stop => "stop",
+        FinishReason::Length => "length",
+        FinishReason::ContentFilter => "content_filter",
+        FinishReason::ToolCalls => "tool_calls",
+        FinishReason::FunctionCall => "function_call",
+    }));
+}
+
 #[cfg(test)]
 mod test {
     use super::*;
@@ -1036,18 +1090,5 @@ mod test {
             .unwrap();
         assert_eq!(built.user, Some("end-user".to_string()));
         assert_eq!(built.dimensions, Some(128));
-    }
-}
-
-fn provider_name<C: 'static>() -> &'static str {
-    let config = std::any::type_name::<C>();
-    match config.rsplit("::").next() {
-        Some("GeminiConfig") => "gcp.gemini",
-        Some("OllamaConfig") => "ollama",
-        Some("OpenRouterConfig") => "openrouter",
-        Some("GroqConfig") => "groq",
-        Some("DashscopeConfig") => "dashscope",
-        Some("AzureConfig") => "azure.ai.openai",
-        _ => "openai",
     }
 }

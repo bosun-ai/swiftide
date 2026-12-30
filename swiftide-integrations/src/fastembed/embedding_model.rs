@@ -7,18 +7,24 @@ use super::{EmbeddingModelType, FastEmbed};
 impl EmbeddingModel for FastEmbed {
     #[tracing::instrument(skip_all)]
     async fn embed(&self, input: Vec<String>) -> Result<Embeddings, LanguageModelError> {
-        let span = swiftide_core::telemetry::model_span("fastembed", self.model_name.as_deref(), Some(input.len()), false);
+        let span = swiftide_core::telemetry::model_span(
+            "fastembed",
+            self.model_name.as_deref(),
+            Some(input.len()),
+            false,
+        );
         swiftide_core::telemetry::request(span, async {
-        let mut embedding_model = self.embedding_model.lock().await;
+            let mut embedding_model = self.embedding_model.lock().await;
 
-        match &mut *embedding_model {
-            EmbeddingModelType::Dense(model) => model
-                .embed(input, self.batch_size)
-                .map_err(LanguageModelError::permanent),
-            EmbeddingModelType::Sparse(_) => Err(LanguageModelError::PermanentError(
-                "Expected dense model, got sparse".into(),
-            )),
-        }
-        }).await
+            match &mut *embedding_model {
+                EmbeddingModelType::Dense(model) => model
+                    .embed(input, self.batch_size)
+                    .map_err(LanguageModelError::permanent),
+                EmbeddingModelType::Sparse(_) => Err(LanguageModelError::PermanentError(
+                    "Expected dense model, got sparse".into(),
+                )),
+            }
+        })
+        .await
     }
 }

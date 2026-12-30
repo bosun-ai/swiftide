@@ -10,7 +10,6 @@ use swiftide_core::{
     SimplePrompt,
     chat_completion::{Usage, errors::LanguageModelError},
     prompt::Prompt,
-    util::debug_long_utf8,
 };
 
 use super::responses_api::{build_responses_request_from_prompt, response_to_chat_completion};
@@ -52,76 +51,72 @@ impl<
         tracing::instrument(skip_all, err(level = "warn"), fields(langfuse.type = "GENERATION"))
     )]
     async fn prompt(&self, prompt: Prompt) -> Result<String, LanguageModelError> {
-        let span = swiftide_core::telemetry::model_span(super::provider_name::<C>(), self.default_options.prompt_model.as_deref(), None, false);
-        swiftide_core::telemetry::request(span, async {
-        if self.is_responses_api_enabled() {
-            return self.prompt_via_responses_api(prompt).await;
-        }
-
-        // Retrieve the model from the default options, returning an error if not set.
-        let model = self
-            .default_options
-            .prompt_model
-            .as_ref()
-            .ok_or_else(|| LanguageModelError::PermanentError("Model not set".into()))?;
-
-        // Build the request to be sent to the OpenAI API.
-        let request = self
-            .chat_completion_request_defaults()
-            .model(model)
-            .messages(vec![
-                ChatCompletionRequestUserMessageArgs::default()
-                    .content(prompt.render()?)
-                    .build()
-                    .map_err(LanguageModelError::permanent)?
-                    .into(),
-            ])
-            .build()
-            .map_err(LanguageModelError::permanent)?;
-
-        // Log the request for debugging purposes.
-        tracing::trace!(
-            model = &model,
-            messages = debug_long_utf8(
-                serde_json::to_string_pretty(&request.messages.last())
-                    .map_err(LanguageModelError::permanent)?,
-                100
-            ),
-            "[SimplePrompt] Request to openai"
+        let span = swiftide_core::telemetry::model_span(
+            super::provider_name::<C>(),
+            self.default_options.prompt_model.as_deref(),
+            None,
+            false,
         );
+        swiftide_core::telemetry::request(span, async {
+            if self.is_responses_api_enabled() {
+                return self.prompt_via_responses_api(prompt).await;
+            }
 
-        // Send the request to the OpenAI API and await the response.
-        let body = request_body_with_extra_body(&request, &self.default_options.extra_body)?;
-        let response: CreateChatCompletionResponse = self
-            .client
-            .chat()
-            .create_byot(body)
-            .await
-            .map_err(openai_error_to_language_model_error)?;
+            // Retrieve the model from the default options, returning an error if not set.
+            let model = self
+                .default_options
+                .prompt_model
+                .as_ref()
+                .ok_or_else(|| LanguageModelError::PermanentError("Model not set".into()))?;
 
-        let message = response
-            .choices
-            .first()
-            .and_then(|choice| {
-                choice
-                    .message
-                    .content
-                    .as_deref()
-                    .filter(|s| !s.is_empty())
-                    .or_else(|| choice.message.refusal.as_deref().filter(|s| !s.is_empty()))
-                    .or(choice.message.content.as_deref())
-                    .map(ToOwned::to_owned)
-            })
-            .ok_or_else(|| {
-                LanguageModelError::PermanentError("Expected content in response".into())
-            })?;
+            // Build the request to be sent to the OpenAI API.
+            let request = self
+                .chat_completion_request_defaults()
+                .model(model)
+                .messages(vec![
+                    ChatCompletionRequestUserMessageArgs::default()
+                        .content(prompt.render()?)
+                        .build()
+                        .map_err(LanguageModelError::permanent)?
+                        .into(),
+                ])
+                .build()
+                .map_err(LanguageModelError::permanent)?;
 
-        let usage = response.usage.as_ref().map(Usage::from);
+            // Send the request to the OpenAI API and await the response.
+            let body = request_body_with_extra_body(&request, &self.default_options.extra_body)?;
+            let response: CreateChatCompletionResponse = self
+                .client
+                .chat()
+                .create_byot(body)
+                .await
+                .map_err(openai_error_to_language_model_error)?;
+            super::record_response(&response);
 
-        self.track_completion(model, usage.as_ref(), Some(&request), Some(&response));
+            let message = response
+                .choices
+                .first()
+                .and_then(|choice| {
+                    choice
+                        .message
+                        .content
+                        .as_deref()
+                        .filter(|s| !s.is_empty())
+                        .or_else(|| choice.message.refusal.as_deref().filter(|s| !s.is_empty()))
+                        .or(choice.message.content.as_deref())
+                        .map(ToOwned::to_owned)
+                })
+                .ok_or_else(|| {
+                    LanguageModelError::PermanentError("Expected content in response".into())
+                })?;
 
-        Ok(message)
-        }).await
+            let usage = response.usage.as_ref().map(Usage::from);
+
+            self.track_completion(model, usage.as_ref(), Some(&request), Some(&response));
+
+            Ok(message)
+        })
+        .await
     }
 }
 

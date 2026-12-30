@@ -674,6 +674,9 @@ fn format_response_error(error: &async_openai::types::responses::ResponseError) 
 }
 
 pub(super) fn response_to_chat_completion(response: Response) -> LmResult<ChatCompletionResponse> {
+    tracing::Span::current()
+        .record("gen_ai.response.id", &response.id)
+        .record("gen_ai.response.model", &response.model);
     let Response {
         status,
         error,

@@ -9,7 +9,7 @@ repository.workspace = true
 homepage.workspace = true
 description = "Swiftide showcase: an agent that drafts release notes from git history, with human approval"
 readme = "README.md"
-keywords = ["agents", "swiftide", "release-notes", "mcp", "langfuse"]
+keywords = ["agents", "swiftide", "release-notes", "mcp", "opentelemetry"]
 categories = ["command-line-utilities"]
 
 [dependencies]
