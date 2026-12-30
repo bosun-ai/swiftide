@@ -15,7 +15,7 @@ use std::{
     sync::Arc,
 };
 use swiftide_core::{
-    AgentContext,
+    AgentContext, ToolFeedback,
     chat_completion::{ChatMessage, Tool, ToolCall, ToolOutput, errors::ToolError},
 };
 use tracing::{Instrument, debug};
@@ -40,9 +40,14 @@ pub(super) enum Resume {
 impl Agent {
     /// Recover the previous turn before the loop starts.
     pub(super) async fn resume_tools(&mut self) -> Result<Resume, AgentError> {
-        let pending = pending_tool_calls(&self.history().await?);
-        self.execution.reconcile(&pending);
-        if pending.is_empty() {
+        let history = self.history().await?;
+        let pending = pending_tool_calls(&history);
+        self.execution.reconcile(&history, &pending);
+        drop(history);
+        if pending.is_empty()
+            && self.execution.terminal_error.is_none()
+            && matches!(self.execution.control, Resume::Ready)
+        {
             return Ok(Resume::Ready);
         }
 
@@ -95,14 +100,14 @@ impl Agent {
         &mut self,
         calls: &'a [ToolCall],
     ) -> Result<Vec<&'a ToolCall>, AgentError> {
-        tracing::debug!(?calls, "LLM returned tool calls");
+        tracing::debug!(count = calls.len(), "Executing tool calls");
         // Hooks can mutate the agent. Keep execution separate while they run
         // and return unfinished work to this instance even on cancellation.
         let execution = std::mem::take(&mut self.execution);
         let mut guard = scopeguard::guard((self, execution), |(agent, mut execution)| {
-            if execution.tools.is_empty() {
-                execution.reset_batch();
-            } else if let Some(reason) = agent.stop_reason() {
+            if !execution.tools.is_empty()
+                && let Some(reason) = agent.stop_reason()
+            {
                 // Both stops take priority over a retry error. Only feedback
                 // lets the same batch continue after approval.
                 execution.control = if reason.is_feedback_required() {
@@ -131,7 +136,8 @@ impl Agent {
         for call in calls {
             let result = execution.join(call).await?;
             invoke_hooks!(AfterTool from result.next_hook, *agent, call, &mut result.output);
-            let (output, failure) = result.message(call);
+            let (output, failure) = result.message(call, agent.context()).await;
+            let awaiting_feedback = output.is_feedback_required() && !result.requested_feedback;
             if let Some(error) = failure {
                 execution.failed(call, error, agent.tool_retry_limit);
             }
@@ -140,6 +146,9 @@ impl Agent {
             }
             if output.is_feedback_required() {
                 feedback.push(call);
+                if awaiting_feedback {
+                    continue;
+                }
             } else {
                 agent
                     .add_message(ChatMessage::ToolOutput(call.clone(), output))
@@ -149,11 +158,17 @@ impl Agent {
         }
 
         if !agent.is_stopped()
-            && let Some((call, error)) = execution.finish()
+            && matches!(execution.control, Resume::Ready)
+            && let Some((call, _)) = execution.terminal_error.as_deref()
         {
-            agent.stop(StopReason::ToolCallsOverLimit(call)).await;
-            return Err(error.into());
+            agent
+                .stop(StopReason::ToolCallsOverLimit(call.clone()))
+                .await;
+            if let Some(failure) = execution.terminal_error.take() {
+                return Err(failure.1.into());
+            }
         }
+        execution.reset_batch();
         Ok(feedback)
     }
 }
@@ -171,7 +186,23 @@ struct ToolResult {
 }
 
 impl ToolResult {
-    fn message(&mut self, call: &ToolCall) -> (ToolOutput, Option<ToolError>) {
+    async fn message(
+        &mut self,
+        call: &ToolCall,
+        context: &dyn AgentContext,
+    ) -> (ToolOutput, Option<ToolError>) {
+        // A hook can ask for feedback after the action has already happened.
+        // Never repeat the action or reveal the output the hook replaced.
+        if !self.requested_feedback
+            && matches!(self.output, Ok(ToolOutput::FeedbackRequired(_)))
+            && let Some(feedback) = context.has_received_feedback(call).await
+        {
+            self.output = Ok(ToolOutput::text(match feedback {
+                ToolFeedback::Approved { .. } => "Feedback approved for completed tool call",
+                ToolFeedback::Refused { .. } => "Feedback refused for completed tool call",
+            }));
+        }
+
         // Count a failure before awaiting history. Cache its message so a
         // cancelled write can be retried without counting the error twice.
         let (message, failure) = match &self.output {
@@ -217,20 +248,18 @@ impl ToolExecution {
             self.terminal_error
                 .get_or_insert_with(|| Box::new((call.clone(), error)));
         } else {
-            tracing::warn!(?error, tool_call = ?call, "Tool call failed, retrying");
+            tracing::warn!(
+                ?error,
+                tool_name = call.name(),
+                "Tool call failed, retrying"
+            );
         }
-    }
-
-    fn finish(&mut self) -> Option<(ToolCall, ToolError)> {
-        self.terminal_error
-            .take()
-            .filter(|_| matches!(self.control, Resume::Ready))
-            .map(|failure| *failure)
     }
 
     fn over_limit(&mut self, tool_call: &ToolCall, limit: usize) -> bool {
         let mut s = DefaultHasher::new();
-        tool_call.hash(&mut s);
+        // A model can retry the same action with a fresh call ID.
+        (tool_call.name(), tool_call.args()).hash(&mut s);
         let hash = s.finish();
 
         let retries = self.retries.entry(hash).or_default();
@@ -239,13 +268,18 @@ impl ToolExecution {
         over_limit
     }
 
-    fn reconcile(&mut self, pending: &[ToolCall]) {
+    fn reconcile(&mut self, history: &[ChatMessage], pending: &[ToolCall]) {
         if self.tools.is_empty() {
             return;
         }
+        // A backend may save the last output before its write future returns.
+        // Retire that task, but still deliver this batch's stop or error.
+        let recorded = history.iter().rev()
+            .take_while(|message| !matches!(message, ChatMessage::Assistant(..)))
+            .any(|message| matches!(message, ChatMessage::ToolOutput(call, _) if self.tools.contains_key(call)));
         let open: HashSet<_> = pending.iter().collect();
         self.tools.retain(|call, _| open.contains(call.as_ref()));
-        if self.tools.is_empty() {
+        if self.tools.is_empty() && !recorded {
             self.reset_batch();
         }
     }
@@ -357,7 +391,6 @@ fn trace_tool_output(tool_call: &ToolCall, output: &ToolOutput) {
     } else {
         debug!(
             output = %output,
-            args = ?tool_call.args(),
             tool_name = tool_call.name(),
             "Completed tool call"
         );

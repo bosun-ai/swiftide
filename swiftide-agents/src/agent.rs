@@ -260,8 +260,9 @@ impl AgentBuilder {
     /// Add a hook that runs after each tool. The `Result<ToolOutput, ToolError>` is provided
     /// as mut, so the tool output can be fully modified.
     ///
-    /// The `ToolOutput` also references the original `ToolCall`, allowing you to match at runtime
-    /// what tool to interact with.
+    /// If a hook replaces a completed result with `FeedbackRequired`, the same agent
+    /// waits for feedback and records the decision without repeating the action.
+    /// Use [`crate::tools::control::ApprovalRequired`] to require approval before execution.
     pub fn after_tool(&mut self, hook: impl AfterToolFn + 'static) -> &mut Self {
         self.add_hook(Hook::AfterTool(Box::new(hook)))
     }
@@ -407,7 +408,7 @@ impl Agent {
 
     /// Run the agent without a new user message until no new messages are available.
     ///
-    /// If a resume is cancelled while pending tools are running, retry on the same agent to
+    /// If a run is cancelled while tools are running, retry on the same agent to
     /// collect their results. Reconstructing an agent from history cannot recover running tasks.
     ///
     /// # Errors
@@ -492,17 +493,20 @@ impl Agent {
 
         self.state = state::State::Running;
 
-        // Once running, every error out of the loop must stop the agent;
-        // returning early leaves it `Running` and the next call fails with
-        // `AlreadyRunning`.
-        if let Err(err) = self.run_loop(just_once).await {
-            self.stop_with_error(&err).await;
+        // A dropped future never reaches the error handler. Leave the agent
+        // resumable without repeating initialization or overwriting a tool stop.
+        let mut agent = scopeguard::guard(self, |agent| {
+            if agent.is_running() {
+                agent.state = state::State::Stopped(StopReason::Other("Run cancelled".into()));
+            }
+        });
+        if let Err(err) = agent.run_loop(just_once).await {
+            agent.stop_with_error(&err).await;
             tracing::error!(error = ?err, "Agent stopped with error {err}");
             return Err(err);
         }
 
-        // If there are no new messages, ensure we update our state
-        self.stop(StopReason::NoNewMessages).await;
+        agent.stop(StopReason::NoNewMessages).await;
 
         Ok(())
     }

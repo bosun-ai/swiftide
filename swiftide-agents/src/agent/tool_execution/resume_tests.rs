@@ -496,3 +496,118 @@ async fn a_cancelled_history_write_counts_each_failure_once() {
         ));
     }
 }
+
+#[tokio::test]
+async fn cancelled_query_resumes_the_charge_started_by_the_model() {
+    use swiftide_core::chat_completion::{ChatCompletionRequest, ChatCompletionResponse};
+    let llm = MockChatCompletion::new();
+    let charge = Charge::default();
+    let mut agent = Agent::builder()
+        .llm(&llm)
+        .no_system_prompt()
+        .add_tool(charge.clone())
+        .build()
+        .unwrap();
+    let payment = call("charge", "invoice");
+    llm.expect_complete(
+        ChatCompletionRequest::builder()
+            .messages(vec![ChatMessage::new_user("pay")])
+            .tool_specs(agent.tools().iter().map(Tool::tool_spec))
+            .build()
+            .unwrap(),
+        Ok(ChatCompletionResponse::builder()
+            .tool_calls(vec![payment.clone()])
+            .build()
+            .unwrap()),
+    );
+    tokio::select! {
+        result = agent.query("pay") => panic!("charge should be waiting: {result:?}"),
+        () = charge.started.notified() => {}
+    }
+    charge.release.notify_one();
+    agent.run().await.unwrap();
+    assert_eq!(
+        agent.stop_reason(),
+        Some(&StopReason::RequestedByTool(payment, None))
+    );
+    assert_eq!(charge.count.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_completed_charge_waits_for_hook_feedback_without_running_again() {
+    for (feedback, expected) in [
+        (
+            ToolFeedback::approved(),
+            "Feedback approved for completed tool call",
+        ),
+        (
+            ToolFeedback::refused(),
+            "Feedback refused for completed tool call",
+        ),
+    ] {
+        let charge = Charge {
+            receipt: Some("private receipt".into()),
+            ..Charge::default()
+        };
+        charge.release.notify_one();
+        let payment = call("charge", "invoice");
+        let mut agent = pending(
+            Agent::builder().add_tool(charge.clone()).after_tool(
+                |_: &mut Agent, _: &ToolCall, result: &mut Result<ToolOutput, ToolError>| {
+                    *result = Ok(ToolOutput::feedback_required(None));
+                    Box::pin(async { Ok(()) })
+                },
+            ),
+            vec![payment.clone()],
+        )
+        .await;
+        agent.run().await.unwrap();
+        agent.run().await.unwrap();
+        assert_eq!(charge.count.load(Ordering::SeqCst), 1);
+        assert!(
+            agent
+                .stop_reason()
+                .is_some_and(StopReason::is_feedback_required)
+        );
+        agent
+            .context()
+            .feedback_received(&payment, &feedback)
+            .await
+            .unwrap();
+        assert!(matches!(agent.resume_tools().await.unwrap(), Resume::Ready));
+        assert_eq!(charge.count.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            agent.history().await.unwrap().last(),
+            Some(&ChatMessage::ToolOutput(
+                payment,
+                ToolOutput::text(expected)
+            ))
+        );
+    }
+}
+
+#[tokio::test]
+async fn persisted_last_failure_still_stops_the_resumed_batch() {
+    let saving = Arc::new(Notify::new());
+    let mut context = crate::DefaultContext::default();
+    context.with_message_history(DelayedReceipt {
+        saving: saving.clone(),
+        pause: AtomicBool::new(true),
+        persist_first: true,
+        ..DelayedReceipt::default()
+    });
+    let missing = call("missing", "one");
+    let mut agent = pending(
+        Agent::builder().context(context).limit(0usize),
+        vec![missing.clone()],
+    )
+    .await;
+    cancel_at(&mut agent, &saving).await;
+    assert!(matches!(agent.run().await, Err(AgentError::ToolError(_))));
+    assert_eq!(
+        agent.stop_reason(),
+        Some(&StopReason::ToolCallsOverLimit(missing))
+    );
+    assert_eq!(agent.history().await.unwrap().len(), 2);
+    agent.run().await.unwrap();
+}
