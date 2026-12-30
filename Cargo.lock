@@ -5501,6 +5501,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "itertools"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8b4baf93f58d4425749ca49a51c50ebab072c5df6994d08fed93541c331481dc"
+dependencies = [
+ "either",
+]
+
+[[package]]
 name = "itoa"
 version = "1.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -11023,16 +11032,17 @@ dependencies = [
 
 [[package]]
 name = "text-splitter"
-version = "0.32.0"
+version = "0.33.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3f3eeec76988617ff1434d754d7e8e197be2cb8981ea77c17e32f3f7a2c6f95e"
+checksum = "fc5e7a934f13bfe52c91b3d518b1edfdea27a373641e5aead7bc5e46c0649573"
 dependencies = [
  "ahash",
  "auto_enums",
  "either",
+ "icu_properties",
  "icu_provider",
  "icu_segmenter",
- "itertools 0.14.0",
+ "itertools 0.15.0",
  "memchr",
  "pulldown-cmark",
  "strum 0.28.0",
