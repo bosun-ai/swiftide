@@ -2,6 +2,7 @@ use std::sync::Mutex;
 
 use super::*;
 use crate::{test_utils::MockTool, tools::control::ApprovalRequired};
+use swiftide_core::chat_completion::ChatCompletionRequest;
 use swiftide_core::{
     ToolFeedback, chat_completion::errors::ToolError, test_utils::MockChatCompletion,
 };
@@ -78,7 +79,7 @@ async fn unknown_tools_use_ordered_results_and_hooks() {
         0,
     );
 
-    agent.invoke_tools(&calls).await.unwrap();
+    agent.run_tools(&calls).await.unwrap();
 
     let expected_ids = calls
         .iter()
@@ -127,7 +128,7 @@ async fn unknown_tool_retries_ignore_call_ids_and_finish_the_batch() {
 
         for attempt in 0..=limit {
             let calls = calls(&["bash", "shell_command"], attempt);
-            let result = agent.invoke_tools(&calls).await;
+            let result = agent.run_tools(&calls).await;
             let history = agent.history().await.unwrap();
             assert_eq!(history.len(), 2 * (attempt + 1));
             for (message, call) in history[history.len() - 2..].iter().zip(&calls) {
@@ -179,15 +180,12 @@ async fn retry_limits_preserve_control_results_in_either_order() {
                     .build()
                     .unwrap();
                 for attempt in 0..limit {
-                    agent
-                        .invoke_tools(&calls(&["bash"], attempt))
-                        .await
-                        .unwrap();
+                    agent.run_tools(&calls(&["bash"], attempt)).await.unwrap();
                 }
                 let calls = calls(&names, limit);
                 let control = calls.iter().find(|call| call.name() == "control").unwrap();
 
-                agent.invoke_tools(&calls).await.unwrap();
+                agent.run_tools(&calls).await.unwrap();
 
                 let expected_reason = match &output {
                     ToolOutput::Stop(_) => StopReason::RequestedByTool(control.clone(), None),
@@ -261,7 +259,7 @@ async fn unknown_tools_preserve_approval_suspension() {
         .add_message(ChatMessage::Assistant(None, Some(calls.clone())))
         .await
         .unwrap();
-    agent.invoke_tools(&calls).await.unwrap();
+    agent.run_tools(&calls).await.unwrap();
 
     let (pending, _) = agent.stop_reason().unwrap().as_feedback_required().unwrap();
     assert_eq!(pending, &calls[1]);
@@ -274,9 +272,64 @@ async fn unknown_tools_preserve_approval_suspension() {
         assert_eq!(recorded, call);
     }
 
+    agent.run_once().await.unwrap();
+    assert_eq!(
+        pending_tool_calls(&agent.history().await.unwrap()),
+        vec![calls[1].clone()]
+    );
+
+    // A fresh query cannot start a new completion while feedback is pending.
     assert!(matches!(
-        agent.run_once().await,
+        agent.query_once("new request").await,
         Err(AgentError::UnfulfilledToolCalls)
+    ));
+    assert_eq!(
+        agent.pending_user_messages.front().map(String::as_str),
+        Some("new request")
+    );
+    assert_eq!(
+        pending_tool_calls(&agent.history().await.unwrap()),
+        vec![calls[1].clone()]
+    );
+}
+
+#[tokio::test]
+async fn feedback_does_not_hide_unrelated_unfulfilled_calls() {
+    let tool = ApprovalRequired::new(MockTool::new("shell_command"));
+    let original = calls(&["shell_command"], 0);
+    let unrelated = calls(&["shell_command"], 1);
+    let introduced = unrelated.clone();
+    let mut agent = Agent::builder()
+        .llm(&MockChatCompletion::new())
+        .tools([tool])
+        .no_system_prompt()
+        .before_tool(move |agent: &mut Agent, _: &ToolCall| {
+            let introduced = introduced.clone();
+            Box::pin(async move {
+                agent
+                    .add_message(ChatMessage::Assistant(None, Some(introduced)))
+                    .await?;
+                Ok(())
+            })
+        })
+        .build()
+        .unwrap();
+    agent
+        .add_message(ChatMessage::Assistant(None, Some(original.clone())))
+        .await
+        .unwrap();
+
+    assert!(matches!(
+        agent.run().await,
+        Err(AgentError::UnfulfilledToolCalls)
+    ));
+    assert_eq!(
+        pending_tool_calls(&agent.history().await.unwrap()),
+        unrelated
+    );
+    assert!(matches!(
+        agent.stop_reason(),
+        Some(StopReason::FeedbackRequired { tool_call, .. }) if tool_call == &original[0]
     ));
 }
 
@@ -323,6 +376,31 @@ async fn completion_loop_resumes_only_unanswered_calls() {
 }
 
 #[tokio::test]
+async fn completion_loop_honors_a_pending_stop_before_requesting_another_completion() {
+    let tool = MockTool::new("shell_command");
+    tool.expect_invoke_ok(ToolOutput::stop(), Some("{}"));
+    let mut context = crate::DefaultContext::default();
+    context.with_stop_on_assistant(false);
+
+    let mut agent = Agent::builder()
+        .context(context)
+        .llm(&MockChatCompletion::new())
+        .tools([tool])
+        .on_start(|agent: &mut Agent| {
+            let restored = ChatMessage::Assistant(None, Some(calls(&["shell_command"], 0)));
+            Box::pin(async move { agent.context().add_message(restored).await })
+        })
+        .build()
+        .unwrap();
+
+    agent.run_once().await.unwrap();
+    assert!(matches!(
+        agent.stop_reason(),
+        Some(StopReason::RequestedByTool(..))
+    ));
+}
+
+#[tokio::test]
 async fn mixed_batches_resume_only_unanswered_approval_calls() {
     for names in [
         ["approved", "bash", "shell_command"],
@@ -349,7 +427,7 @@ async fn mixed_batches_resume_only_unanswered_approval_calls() {
                     .add_message(ChatMessage::Assistant(None, Some(calls.clone())))
                     .await
                     .unwrap();
-                agent.invoke_tools(&calls).await.unwrap();
+                agent.run_tools(&calls).await.unwrap();
                 let (pending, _) = agent.stop_reason().unwrap().as_feedback_required().unwrap();
                 let pending = pending.clone();
                 let feedback = if approved {
@@ -421,7 +499,7 @@ async fn unknown_tools_preserve_stop_results() {
         .unwrap();
     let calls = calls(&["bash", "stop", "unavailable"], 0);
 
-    agent.invoke_tools(&calls).await.unwrap();
+    agent.run_tools(&calls).await.unwrap();
 
     let (stopped_by, _) = agent.stop_reason().unwrap().as_requested_by_tool().unwrap();
     assert_eq!(stopped_by, &calls[1]);

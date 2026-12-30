@@ -1,28 +1,32 @@
-use std::hint::black_box;
-
-use anyhow::Result;
 use criterion::{Criterion, criterion_group, criterion_main};
-use futures_util::stream::{StreamExt, TryStreamExt};
-use swiftide::traits::Loader;
-
-async fn run_fileloader(num_files: usize) -> Result<usize> {
-    let mut total_nodes = 0;
-    let mut stream = swiftide::indexing::loaders::FileLoader::new("./benchmarks/fileloader.rs")
-        .with_extensions(&["rs"])
-        .into_stream()
-        .take(num_files);
-
-    while stream.try_next().await?.is_some() {
-        total_nodes += 1;
-    }
-    assert!(total_nodes == num_files);
-    Ok(total_nodes)
-}
+use futures_util::TryStreamExt;
+use swiftide::{indexing::loaders::FileLoader, traits::Loader};
+use temp_dir::TempDir;
 
 fn criterion_benchmark(c: &mut Criterion) {
-    c.bench_function("load_1", |b| b.iter(|| run_fileloader(black_box(1))));
-    c.bench_function("load_10", |b| b.iter(|| run_fileloader(black_box(10))));
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    for count in [1, 10] {
+        let dir = TempDir::new().unwrap();
+        for index in 0..count {
+            std::fs::write(
+                dir.child(format!("{index}.rs")),
+                include_bytes!("fileloader.rs"),
+            )
+            .unwrap();
+        }
+        c.bench_function(&format!("load_files_{count}"), |b| {
+            b.to_async(&runtime).iter(|| async {
+                let mut stream = FileLoader::new(dir.path())
+                    .with_extensions(&["rs"])
+                    .into_stream();
+                let mut loaded = 0;
+                while stream.try_next().await.unwrap().is_some() {
+                    loaded += 1;
+                }
+                assert_eq!(loaded, count);
+            });
+        });
+    }
 }
-
 criterion_group!(benches, criterion_benchmark);
 criterion_main!(benches);

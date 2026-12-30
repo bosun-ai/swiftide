@@ -25,6 +25,7 @@ tokio.workspace = true
 # pretty_assertions.workspace = true
 strum.workspace = true
 strum_macros.workspace = true
+scopeguard = "1.2"
 serde.workspace = true
 serde_json.workspace = true
 fs-err = { workspace = true, features = ["tokio"] }

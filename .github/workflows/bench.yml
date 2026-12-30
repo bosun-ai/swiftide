@@ -5,8 +5,7 @@ on:
       - master
 
 permissions:
-  contents: write
-  deployments: write
+  contents: read
 
 jobs:
   benchmark:
@@ -14,20 +13,42 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - name: Install Protoc
         run: |
           sudo apt-get -o Acquire::Retries=3 update
           sudo apt-get -o Acquire::Retries=3 install -y libprotobuf-dev protobuf-compiler
       - name: Run benchmark
-        run: cargo bench -p benchmarks -- --output-format bencher | tee benchmarks/output.txt
+        shell: bash
+        run: |
+          cargo bench --locked -p benchmarks --bench fileloader --bench node-cache --bench task-runtime \
+            -- --output-format bencher | tee target-bench.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rust-benchmark
+          path: target-bench.txt
+
+  publish:
+    needs: benchmark
+    runs-on: ubuntu-latest
+    concurrency: benchmark-pages
+    permissions:
+      contents: write
+      deployments: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          name: rust-benchmark
 
       - name: Store benchmark result
         uses: benchmark-action/github-action-benchmark@v1
         with:
           name: Rust Benchmark
           tool: "cargo"
-          output-file-path: benchmarks/output.txt
+          output-file-path: target-bench.txt
           github-token: ${{ github.token }}
           auto-push: true
           # Show alert with commit comment on detecting possible performance regression
