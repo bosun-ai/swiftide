@@ -1,5 +1,8 @@
 use anyhow::Result;
-use futures_util::{StreamExt, TryFutureExt, TryStreamExt, stream::TryChunksError};
+use futures_util::{
+    Stream, StreamExt, TryFutureExt, TryStreamExt,
+    stream::{BoxStream, TryChunksError},
+};
 use swiftide_core::{
     BatchableTransformer, ChunkerTransformer, Loader, NodeCache, Persist, SimplePrompt,
     Transformer, WithBatchIndexingDefaults, WithIndexingDefaults,
@@ -24,6 +27,22 @@ use std::{
 
 use swiftide_core::indexing::{EmbedMode, IndexingStream, Node};
 use uuid::Uuid;
+
+// A single active stream can be polled directly. The unordered queue and its
+// wakeups are only useful when more than one stream can make progress.
+fn flatten_outputs<T: Chunk, S>(
+    streams: impl Stream<Item = Result<S>> + Send + 'static,
+    concurrency: usize,
+) -> BoxStream<'static, Result<Node<T>>>
+where
+    S: Stream<Item = Result<Node<T>>> + Unpin + Send + 'static,
+{
+    if concurrency == 1 {
+        streams.try_flatten().boxed()
+    } else {
+        streams.try_flatten_unordered(Some(concurrency)).boxed()
+    }
+}
 
 /// Returns the error an upstream step failed with when batching nodes.
 ///
@@ -546,11 +565,9 @@ impl<T: Chunk> Pipeline<T> {
                 )
                 .map_err(anyhow::Error::from)
             })
-            .try_buffer_unordered(concurrency) // First get the streams from each future
-            .try_flatten_unordered(Some(concurrency)) // Then flatten the streams into a single stream
-            .boxed();
+            .try_buffer_unordered(concurrency);
 
-        pipeline_with_new_stream!(self, stream)
+        pipeline_with_new_stream!(self, flatten_outputs(stream, concurrency))
     }
 
     /// Adds a chunker transformer to the pipeline.
@@ -594,10 +611,9 @@ impl<T: Chunk> Pipeline<T> {
                 .map_err(anyhow::Error::from)
             })
             .err_into::<anyhow::Error>()
-            .try_buffer_unordered(concurrency)
-            .try_flatten_unordered(Some(concurrency));
+            .try_buffer_unordered(concurrency);
 
-        pipeline_with_new_stream!(self, stream.boxed())
+        pipeline_with_new_stream!(self, flatten_outputs(stream, concurrency))
     }
 
     /// Transforms and expands a single node into many nodes
@@ -645,10 +661,9 @@ impl<T: Chunk> Pipeline<T> {
                 .map_err(anyhow::Error::from)
             })
             .err_into::<anyhow::Error>()
-            .try_buffer_unordered(concurrency)
-            .try_flatten_unordered(Some(concurrency));
+            .try_buffer_unordered(concurrency);
 
-        pipeline_with_new_stream!(self, stream.boxed())
+        pipeline_with_new_stream!(self, flatten_outputs(stream, concurrency))
     }
 
     /// Persists indexing nodes using the provided storage backend.
@@ -693,7 +708,8 @@ impl<T: Chunk> Pipeline<T> {
         // add storage to the stream instead of doing it at the end
         let failed_ids = self.failed_ids.clone();
         let stream = if storage.batch_size().is_some() {
-            self.stream
+            let batches = self
+                .stream
                 .try_chunks(storage.batch_size().unwrap())
                 .map_err(upstream_error)
                 .map_ok(move |nodes| {
@@ -720,9 +736,8 @@ impl<T: Chunk> Pipeline<T> {
                     )
                     .map_err(anyhow::Error::from)
                 })
-                .try_buffer_unordered(self.concurrency)
-                .try_flatten_unordered(Some(self.concurrency))
-                .boxed()
+                .try_buffer_unordered(self.concurrency);
+            flatten_outputs(batches, self.concurrency)
         } else {
             self.stream
                 .map_ok(move |node| {
