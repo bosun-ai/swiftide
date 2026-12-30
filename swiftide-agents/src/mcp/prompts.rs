@@ -17,6 +17,7 @@ impl<H: Service<RoleClient>> McpClient<H> {
             return Ok(vec![]);
         }
         self.request(
+            #[cfg(feature = "otel")]
             super::request_span("prompts/list", None),
             self.service.list_all_prompts(),
         )
@@ -64,6 +65,7 @@ impl<H: Service<RoleClient>> McpClient<H> {
         let mut params = GetPromptRequestParams::new(name);
         params.arguments = arguments;
         self.request(
+            #[cfg(feature = "otel")]
             super::request_span("prompts/get", Some(&params.name)),
             self.service.get_prompt(params),
         )

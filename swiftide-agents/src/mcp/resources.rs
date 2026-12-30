@@ -30,6 +30,7 @@ impl<H: Service<RoleClient>> McpClient<H> {
             return Ok(vec![]);
         }
         self.request(
+            #[cfg(feature = "otel")]
             super::request_span("resources/list", None),
             self.service.list_all_resources(),
         )
@@ -46,6 +47,7 @@ impl<H: Service<RoleClient>> McpClient<H> {
             return Ok(vec![]);
         }
         self.request(
+            #[cfg(feature = "otel")]
             super::request_span("resources/templates/list", None),
             self.service.list_all_resource_templates(),
         )
@@ -77,6 +79,7 @@ impl<H: Service<RoleClient>> McpClient<H> {
             "Server does not support resources"
         );
         self.request(
+            #[cfg(feature = "otel")]
             super::request_span("resources/read", None),
             self.service
                 .read_resource(ReadResourceRequestParams::new(uri)),

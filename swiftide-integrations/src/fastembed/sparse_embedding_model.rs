@@ -10,13 +10,14 @@ impl SparseEmbeddingModel for FastEmbed {
         &self,
         input: Vec<String>,
     ) -> Result<SparseEmbeddings, LanguageModelError> {
-        let span = swiftide_core::telemetry::model_span(
+        #[cfg(feature = "otel")]
+        let span = swiftide_otel::telemetry::model_span(
             "fastembed",
             self.model_name.as_deref(),
             Some(input.len()),
             false,
         );
-        swiftide_core::telemetry::request(span, async {
+        let call = async {
             let mut embedding_model = self.embedding_model.lock().await;
 
             match &mut *embedding_model {
@@ -46,7 +47,9 @@ impl SparseEmbeddingModel for FastEmbed {
                     "Expected sparse model, got dense".into(),
                 )),
             }
-        })
-        .await
+        };
+        #[cfg(feature = "otel")]
+        let call = swiftide_otel::telemetry::request(span, call);
+        call.await
     }
 }

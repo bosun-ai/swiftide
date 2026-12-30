@@ -121,7 +121,6 @@ impl Visit for Operation {
     fn record_f64(&mut self, field: &Field, value: f64) {
         if field.name() == "gen_ai.response.time_to_first_chunk" {
             self.first = Some(value);
-            self.previous_chunk = Some(Instant::now());
         }
     }
 }
@@ -136,7 +135,7 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for GenAiMetrics {
         }
         let mut op = Operation {
             start: Instant::now(),
-            labels: Vec::with_capacity(5),
+            labels: Vec::with_capacity(6),
             usage: [None; 5],
             first: None,
             previous_chunk: None,
@@ -188,11 +187,11 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for GenAiMetrics {
         if !super::gen_ai(span.metadata()) {
             return;
         }
-        let Some(op) = span.extensions_mut().remove::<Operation>() else {
+        let Some(mut op) = span.extensions_mut().remove::<Operation>() else {
             return;
         };
         let elapsed = op.start.elapsed().as_secs_f64();
-        let labels = &op.labels;
+        let labels = &mut op.labels;
         if span.fields().field("mcp.method.name").is_some() {
             self.mcp.record(elapsed, labels);
             return;
@@ -204,11 +203,20 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for GenAiMetrics {
             .as_deref()
         {
             Some("chat") => {
-                for (counter, count) in self.usage.iter().zip(op.usage) {
-                    if let Some(count) = count {
+                // Swiftide exposes aggregate counts. Avoid guessing the modality
+                // of a potentially multimodal prompt or response.
+                labels.push(KeyValue::new("gen_ai.token.modality", "unknown"));
+                for (counter, count) in self.usage[..4].iter().zip(op.usage) {
+                    if let Some(count) = count.filter(|n| *n > 0) {
                         counter.add(count, labels);
                     }
                 }
+                labels.pop();
+                if let Some(reasoning) = op.usage[4].filter(|n| *n > 0) {
+                    self.usage[4].add(reasoning, labels);
+                }
+                // GenAI v0.1.0 uses zero for operation histograms without
+                // reported usage, including failures. Counters above omit them.
                 self.input.record(op.usage[0].unwrap_or_default(), labels);
                 self.output.record(op.usage[1].unwrap_or_default(), labels);
                 if let Some(first) = op.first {
@@ -217,6 +225,7 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for GenAiMetrics {
                 &self.inference
             }
             Some("embeddings") => {
+                // The same zero-sample rule applies to embedding operations.
                 self.embedded
                     .record(op.usage[0].unwrap_or_default(), labels);
                 &self.embeddings

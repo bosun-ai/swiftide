@@ -1,6 +1,7 @@
 use super::{Filter, McpClient, resources};
 use anyhow::{Context as _, Result, ensure};
 use async_trait::async_trait;
+#[cfg(feature = "otel")]
 use futures_util::TryFutureExt as _;
 use rmcp::{
     RoleClient, Service,
@@ -45,6 +46,7 @@ impl<H: Service<RoleClient>> McpClient<H> {
             return Ok(vec![]);
         }
         self.request(
+            #[cfg(feature = "otel")]
             super::request_span("tools/list", None),
             self.service.list_all_tools(),
         )
@@ -82,13 +84,19 @@ impl<H: Service<RoleClient>> McpClient<H> {
         );
         let mut params = CallToolRequestParams::new(name.into());
         params.arguments = arguments;
+        #[cfg(feature = "otel")]
+        let span = super::request_span("tools/call", Some(&params.name));
+        let call = self.service.call_tool(params);
+        #[cfg(feature = "otel")]
+        let call = call.inspect_ok(|result| {
+            if result.is_error == Some(true) {
+                super::record_failure();
+            }
+        });
         self.request(
-            super::request_span("tools/call", Some(&params.name)),
-            self.service.call_tool(params).inspect_ok(|result| {
-                if result.is_error == Some(true) {
-                    super::record_failure();
-                }
-            }),
+            #[cfg(feature = "otel")]
+            span,
+            call,
         )
         .await
     }

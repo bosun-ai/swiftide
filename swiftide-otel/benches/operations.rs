@@ -5,7 +5,8 @@ use opentelemetry_sdk::{
     trace::{Sampler, SdkTracerProvider},
 };
 use std::{hint::black_box, time::Instant};
-use swiftide_core::{chat_completion::Usage, telemetry};
+use swiftide_core::chat_completion::Usage;
+use swiftide_otel::telemetry;
 use swiftide_otel::{GenAiMetrics, OpenTelemetryLayer};
 use tracing_subscriber::prelude::*;
 
@@ -43,7 +44,9 @@ fn main() {
         ("sampled", Sampler::AlwaysOn),
     ] {
         let traces = SdkTracerProvider::builder().with_sampler(sampler).build();
-        let meters = SdkMeterProvider::default();
+        let meters = SdkMeterProvider::builder()
+            .with_periodic_exporter(opentelemetry_sdk::metrics::InMemoryMetricExporter::default())
+            .build();
         let subscriber = tracing_subscriber::registry()
             .with(OpenTelemetryLayer::new(traces.tracer("bench")))
             .with(GenAiMetrics::new(&meters.meter("bench")));

@@ -80,7 +80,10 @@ impl Default for Rerank {
 
 #[async_trait]
 impl TransformResponse for Rerank {
-    #[tracing::instrument(target = "swiftide::gen_ai", name = "rerank", skip_all)]
+    #[cfg_attr(
+        feature = "otel",
+        tracing::instrument(target = "swiftide::gen_ai", name = "rerank", skip_all)
+    )]
     async fn transform_response(
         &self,
         query: Query<states::Retrieved>,

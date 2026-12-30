@@ -98,15 +98,16 @@ impl Telemetry {
     }
 
     pub async fn flush(&self) -> Result<()> {
-        if let Some(provider) = self.0.clone() {
-            tokio::task::spawn_blocking(move || provider.shutdown()).await??;
-        }
-        if let Some(provider) = self.1.clone() {
-            tokio::task::spawn_blocking(move || provider.shutdown()).await??;
-        }
-        if let Some(provider) = self.2.clone() {
-            tokio::task::spawn_blocking(move || provider.shutdown()).await??;
-        }
-        Ok(())
+        let (traces, metrics, events) = (self.0.clone(), self.1.clone(), self.2.clone());
+        tokio::task::spawn_blocking(move || {
+            let traces = traces.map(|p| p.shutdown()).transpose();
+            let metrics = metrics.map(|p| p.shutdown()).transpose();
+            let events = events.map(|p| p.shutdown()).transpose();
+            traces?;
+            metrics?;
+            events?;
+            Ok(())
+        })
+        .await?
     }
 }

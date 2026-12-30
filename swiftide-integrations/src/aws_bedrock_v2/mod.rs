@@ -266,10 +266,9 @@ impl AwsBedrock {
         R: Serialize + ?Sized,
         S: Serialize + ?Sized,
     {
-        if let Some(tokens) = usage {
-            swiftide_core::telemetry::usage(&tracing::Span::current(), tokens);
-        }
         if let Some(usage) = usage {
+            #[cfg(feature = "otel")]
+            swiftide_otel::telemetry::record_usage(usage);
             self.report_usage(model, usage).await?;
         }
 

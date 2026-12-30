@@ -41,8 +41,15 @@ async fn invoice_tools_and_resources() -> Result<()> {
         .limit(6)
         .build()?;
     let result=agent.query("Use the invoice tool for 13 units at 9 each. List resources and read the payment terms. Then stop.").await;
-    telemetry.flush().await?;
-    result?;
+    let flush = telemetry.flush().await;
+    if let Err(error) = result {
+        if let Err(flush_error) = flush {
+            return Err(anyhow::Error::from(error)
+                .context(format!("Telemetry flush also failed: {flush_error:#}")));
+        }
+        return Err(error.into());
+    }
+    flush?;
     let messages = agent.history().await?;
     for expected in ["117", "Net 30"] {
         assert!(messages.iter().any(|message|matches!(message,ChatMessage::ToolOutput(_,out) if out.content().is_some_and(|s|s.contains(expected)))));

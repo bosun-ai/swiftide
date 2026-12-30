@@ -1,7 +1,7 @@
 use swiftide_core::chat_completion::Usage;
 
 /// Count each completed response once, including the final response of a streamed step.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(super) struct InvocationUsage {
     totals: Option<(i64, i64)>,
 }

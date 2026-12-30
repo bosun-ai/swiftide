@@ -160,6 +160,11 @@ impl State {
         use r::ResponseStreamEvent as E;
         match event {
             E::ResponseOutputItemAdded(event) => {
+                #[cfg(feature = "otel")]
+                if matches!(&event.item, r::OutputItem::FunctionCall(call) if !call.name.is_empty() || !call.arguments.is_empty())
+                {
+                    swiftide_otel::telemetry::received_chunk();
+                }
                 validate_output_item(&event.item)?;
                 if self.items.insert(event.output_index, event.item).is_some() {
                     return Err(invalid_event());
@@ -182,6 +187,10 @@ impl State {
                 event.part,
             )?,
             E::ResponseOutputTextDelta(event) => {
+                #[cfg(feature = "otel")]
+                if !event.delta.is_empty() {
+                    swiftide_otel::telemetry::received_chunk();
+                }
                 let part = self.text_part(
                     event.output_index,
                     &event.item_id,
@@ -200,6 +209,10 @@ impl State {
                 )? = event.text;
             }
             E::ResponseReasoningTextDelta(event) => {
+                #[cfg(feature = "otel")]
+                if !event.delta.is_empty() {
+                    swiftide_otel::telemetry::received_chunk();
+                }
                 self.text_part(
                     event.output_index,
                     &event.item_id,
@@ -222,6 +235,10 @@ impl State {
                 )? = event.text;
             }
             E::ResponseFunctionCallArgumentsDelta(event) => {
+                #[cfg(feature = "otel")]
+                if !event.delta.is_empty() {
+                    swiftide_otel::telemetry::received_chunk();
+                }
                 let r::OutputItem::FunctionCall(call) =
                     self.item(event.output_index, &event.item_id)?
                 else {

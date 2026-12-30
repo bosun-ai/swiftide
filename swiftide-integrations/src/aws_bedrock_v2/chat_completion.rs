@@ -60,49 +60,100 @@ impl ChatCompletion for AwsBedrock {
         &self,
         request: &ChatCompletionRequest<'_>,
     ) -> Result<ChatCompletionResponse, LanguageModelError> {
-        crate::telemetry::chat("aws.bedrock", self.prompt_model().ok(), request, async {
-        let model = self.prompt_model()?;
-        #[cfg(feature = "langfuse")]
-        let fallback_tracking_request = Some(json!({
-            "model": model,
-            "messages": request.messages(),
-            "tools_spec": request.tools_spec(),
-        }));
-        #[cfg(not(feature = "langfuse"))]
-        let fallback_tracking_request: Option<serde_json::Value> = None;
+        let call = async {
+            let model = self.prompt_model()?;
+            #[cfg(feature = "langfuse")]
+            let fallback_tracking_request = Some(json!({
+                "model": model,
+                "messages": request.messages(),
+                "tools_spec": request.tools_spec(),
+            }));
+            #[cfg(not(feature = "langfuse"))]
+            let fallback_tracking_request: Option<serde_json::Value> = None;
 
-        let (messages, system, inference_config, tool_config) =
-            match build_converse_input(request, &self.default_options) {
-                Ok(parts) => parts,
-                Err(error) => {
-                    Self::track_failure(
-                        model,
-                        fallback_tracking_request.as_ref(),
-                        None::<&serde_json::Value>,
-                        &error,
-                    );
-                    return Err(error);
-                }
-            };
-        let additional_model_request_fields =
-            match super::additional_model_request_fields_from_options(model, &self.default_options)
+            let (messages, system, inference_config, tool_config) =
+                match build_converse_input(request, &self.default_options) {
+                    Ok(parts) => parts,
+                    Err(error) => {
+                        Self::track_failure(
+                            model,
+                            fallback_tracking_request.as_ref(),
+                            None::<&serde_json::Value>,
+                            &error,
+                        );
+                        return Err(error);
+                    }
+                };
+            let additional_model_request_fields =
+                match super::additional_model_request_fields_from_options(
+                    model,
+                    &self.default_options,
+                ) {
+                    Ok(fields) => fields,
+                    Err(error) => {
+                        #[cfg(feature = "langfuse")]
+                        let tracking_request = Some(tracking_request_from_converse_parts(
+                            model,
+                            &messages,
+                            system.as_deref(),
+                            inference_config.as_ref(),
+                            tool_config.as_ref(),
+                            None,
+                            self.default_options
+                                .additional_model_response_field_paths
+                                .as_deref(),
+                        ));
+                        #[cfg(not(feature = "langfuse"))]
+                        let tracking_request: Option<serde_json::Value> = None;
+                        Self::track_failure(
+                            model,
+                            tracking_request.as_ref(),
+                            None::<&serde_json::Value>,
+                            &error,
+                        );
+                        return Err(error);
+                    }
+                };
+            #[cfg(feature = "langfuse")]
+            let tracking_request = Some(tracking_request_from_converse_parts(
+                model,
+                &messages,
+                system.as_deref(),
+                inference_config.as_ref(),
+                tool_config.as_ref(),
+                additional_model_request_fields.as_ref(),
+                self.default_options
+                    .additional_model_response_field_paths
+                    .as_deref(),
+            ));
+            #[cfg(not(feature = "langfuse"))]
+            let tracking_request: Option<serde_json::Value> = None;
+
+            tracing::debug!(
+                model = model,
+                inference_config = ?inference_config,
+                has_tool_config = tool_config.is_some(),
+                "[ChatCompletion] Request to bedrock converse"
+            );
+
+            let response = match self
+                .client
+                .converse(
+                    model,
+                    messages,
+                    system,
+                    inference_config,
+                    tool_config,
+                    None,
+                    additional_model_request_fields,
+                    self.default_options
+                        .additional_model_response_field_paths
+                        .clone(),
+                )
+                .await
             {
-                Ok(fields) => fields,
+                Ok(response) => response,
                 Err(error) => {
-                    #[cfg(feature = "langfuse")]
-                    let tracking_request = Some(tracking_request_from_converse_parts(
-                        model,
-                        &messages,
-                        system.as_deref(),
-                        inference_config.as_ref(),
-                        tool_config.as_ref(),
-                        None,
-                        self.default_options
-                            .additional_model_response_field_paths
-                            .as_deref(),
-                    ));
-                    #[cfg(not(feature = "langfuse"))]
-                    let tracking_request: Option<serde_json::Value> = None;
                     Self::track_failure(
                         model,
                         tracking_request.as_ref(),
@@ -112,94 +163,49 @@ impl ChatCompletion for AwsBedrock {
                     return Err(error);
                 }
             };
-        #[cfg(feature = "langfuse")]
-        let tracking_request = Some(tracking_request_from_converse_parts(
-            model,
-            &messages,
-            system.as_deref(),
-            inference_config.as_ref(),
-            tool_config.as_ref(),
-            additional_model_request_fields.as_ref(),
-            self.default_options
-                .additional_model_response_field_paths
-                .as_deref(),
-        ));
-        #[cfg(not(feature = "langfuse"))]
-        let tracking_request: Option<serde_json::Value> = None;
 
-        tracing::debug!(
-            model = model,
-            inference_config = ?inference_config,
-            has_tool_config = tool_config.is_some(),
-            "[ChatCompletion] Request to bedrock converse"
-        );
+            tracing::debug!(response = ?response, "[ChatCompletion] Response from bedrock converse");
 
-        let response = match self
-            .client
-            .converse(
+            let completion = match response_to_chat_completion(&response) {
+                Ok(completion) => completion,
+                Err(error) => {
+                    Self::track_failure(
+                        model,
+                        tracking_request.as_ref(),
+                        None::<&serde_json::Value>,
+                        &error,
+                    );
+                    return Err(error);
+                }
+            };
+
+            if let Some(error) = super::context_length_exceeded_if_empty(
+                completion.message.is_some(),
+                completion.tool_calls.is_some(),
+                completion
+                    .reasoning
+                    .as_ref()
+                    .is_some_and(|reasoning| !reasoning.is_empty()),
+                Some(response.stop_reason()),
+            ) {
+                Self::track_failure(model, tracking_request.as_ref(), Some(&completion), &error);
+                return Err(error);
+            }
+
+            self.track_completion(
                 model,
-                messages,
-                system,
-                inference_config,
-                tool_config,
-                None,
-                additional_model_request_fields,
-                self.default_options
-                    .additional_model_response_field_paths
-                    .clone(),
+                completion.usage.as_ref(),
+                tracking_request.as_ref(),
+                Some(&completion),
             )
-            .await
-        {
-            Ok(response) => response,
-            Err(error) => {
-                Self::track_failure(
-                    model,
-                    tracking_request.as_ref(),
-                    None::<&serde_json::Value>,
-                    &error,
-                );
-                return Err(error);
-            }
+            .await?;
+
+            Ok(completion)
         };
-
-        tracing::debug!(response = ?response, "[ChatCompletion] Response from bedrock converse");
-
-        let completion = match response_to_chat_completion(&response) {
-            Ok(completion) => completion,
-            Err(error) => {
-                Self::track_failure(
-                    model,
-                    tracking_request.as_ref(),
-                    None::<&serde_json::Value>,
-                    &error,
-                );
-                return Err(error);
-            }
-        };
-
-        if let Some(error) = super::context_length_exceeded_if_empty(
-            completion.message.is_some(),
-            completion.tool_calls.is_some(),
-            completion
-                .reasoning
-                .as_ref()
-                .is_some_and(|reasoning| !reasoning.is_empty()),
-            Some(response.stop_reason()),
-        ) {
-            Self::track_failure(model, tracking_request.as_ref(), Some(&completion), &error);
-            return Err(error);
-        }
-
-        self.track_completion(
-            model,
-            completion.usage.as_ref(),
-            tracking_request.as_ref(),
-            Some(&completion),
-        )
-        .await?;
-
-        Ok(completion)
-        }).await
+        #[cfg(feature = "otel")]
+        let call =
+            swiftide_otel::telemetry::chat("aws.bedrock", self.prompt_model().ok(), request, call);
+        call.await
     }
 
     #[cfg_attr(not(feature = "langfuse"), tracing::instrument(skip_all))]
@@ -208,13 +214,14 @@ impl ChatCompletion for AwsBedrock {
         tracing::instrument(skip_all, fields(langfuse.type = "GENERATION"))
     )]
     async fn complete_stream(&self, request: &ChatCompletionRequest<'_>) -> ChatCompletionStream {
-        let span = swiftide_core::telemetry::model_span(
+        #[cfg(feature = "otel")]
+        let span = swiftide_otel::telemetry::model_span(
             "aws.bedrock",
             self.prompt_model().ok(),
             None,
             true,
         );
-        swiftide_core::telemetry::stream(span, async {
+        let call = async {
             let model = match self.prompt_model() {
                 Ok(model) => model.to_string(),
                 Err(error) => return error.into(),
@@ -452,8 +459,10 @@ impl ChatCompletion for AwsBedrock {
             };
 
             Box::pin(Instrument::instrument(stream, span)) as ChatCompletionStream
-        })
-        .await
+        };
+        #[cfg(feature = "otel")]
+        let call = swiftide_otel::telemetry::stream(span, call);
+        call.await
     }
 }
 
@@ -1389,6 +1398,10 @@ fn apply_stream_event(
                     Some(tool_use.name()),
                     None,
                 );
+                #[cfg(feature = "otel")]
+                if !tool_use.name().is_empty() {
+                    swiftide_otel::telemetry::received_chunk();
+                }
             }
         }
         ConverseStreamOutput::ContentBlockDelta(event) => {
@@ -1403,12 +1416,24 @@ fn apply_stream_event(
             match delta {
                 ContentBlockDelta::Text(text) => {
                     response.append_message_delta(Some(text));
+                    #[cfg(feature = "otel")]
+                    if !text.is_empty() {
+                        swiftide_otel::telemetry::received_chunk();
+                    }
                 }
                 ContentBlockDelta::ToolUse(delta) => {
                     response.append_tool_call_delta(index, None, None, Some(delta.input()));
+                    #[cfg(feature = "otel")]
+                    if !delta.input().is_empty() {
+                        swiftide_otel::telemetry::received_chunk();
+                    }
                 }
                 ContentBlockDelta::ReasoningContent(delta) => {
                     apply_reasoning_delta(response, index, delta);
+                    #[cfg(feature = "otel")]
+                    if matches!(delta, ReasoningContentBlockDelta::Text(text) if !text.is_empty()) {
+                        swiftide_otel::telemetry::received_chunk();
+                    }
                 }
                 _ => {}
             }

@@ -71,6 +71,25 @@ pub(super) struct DeltaData {
 
 impl DeltaData {
     pub(super) fn apply(self, state: &mut ChatCompletionResponse) -> Option<Vec<ReasoningItem>> {
+        #[cfg(feature = "otel")]
+        if self.content.text.as_ref().is_some_and(|s| !s.is_empty())
+            || self
+                .content
+                .reasoning
+                .as_ref()
+                .is_some_and(|items| !items.is_empty())
+            || self
+                .tool_calls
+                .iter()
+                .flatten()
+                .filter_map(|call| call.function.as_ref())
+                .any(|f| {
+                    f.name.as_ref().is_some_and(|s| !s.is_empty())
+                        || f.arguments.as_ref().is_some_and(|s| !s.is_empty())
+                })
+        {
+            swiftide_otel::telemetry::received_chunk();
+        }
         // The core helper clears absent text deltas while preserving tool buffers.
         state.append_message_delta(self.content.text.as_deref());
         if let Some(items) = &self.content.reasoning {
