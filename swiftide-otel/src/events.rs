@@ -2,12 +2,13 @@ use opentelemetry::{
     logs::{AnyValue, LogRecord, Logger, Severity},
     trace::TraceContextExt as _,
 };
+use std::sync::OnceLock;
+use tracing::dispatcher::WeakDispatch;
 use tracing::{
     Event, Subscriber,
     field::{Field, Visit},
 };
-use tracing_opentelemetry::OpenTelemetrySpanExt as _;
-use tracing_subscriber::{Layer, layer::Context};
+use tracing_subscriber::{Layer, layer::Context, registry::LookupSpan};
 
 /// Application opt-in for message excerpts. The redactor must return only text safe for
 /// every subscriber in this process, or None to suppress the field.
@@ -108,10 +109,28 @@ pub fn retrieval_details<'a, I: Iterator<Item = &'a str>>(query: &str, documents
 }
 
 /// Bridge Swiftide's named tracing events to structured OpenTelemetry log records.
-pub struct GenAiEvents<L>(pub L);
+pub struct GenAiEvents<L> {
+    logger: L,
+    dispatch: OnceLock<WeakDispatch>,
+}
 
-impl<S: Subscriber, L: Logger + Send + Sync + 'static> Layer<S> for GenAiEvents<L> {
-    fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
+impl<L> GenAiEvents<L> {
+    pub fn new(logger: L) -> Self {
+        Self {
+            logger,
+            dispatch: OnceLock::new(),
+        }
+    }
+}
+
+impl<S: Subscriber + for<'a> LookupSpan<'a>, L: Logger + Send + Sync + 'static> Layer<S>
+    for GenAiEvents<L>
+{
+    fn on_register_dispatch(&self, dispatch: &tracing::Dispatch) {
+        self.dispatch.get_or_init(|| dispatch.downgrade());
+    }
+
+    fn on_event(&self, event: &Event<'_>, ctx: Context<'_, S>) {
         let meta = event.metadata();
         if meta.target() != "swiftide::events" {
             return;
@@ -123,22 +142,32 @@ impl<S: Subscriber, L: Logger + Send + Sync + 'static> Layer<S> for GenAiEvents<
             _ => Severity::Info,
         };
         if !self
-            .0
+            .logger
             .event_enabled(level, meta.target(), Some(meta.name()))
         {
             return;
         }
-        let mut record = self.0.create_log_record();
+        let mut record = self.logger.create_log_record();
         record.set_event_name(meta.name());
         record.set_severity_number(level);
-        let cx = tracing::Span::current().context();
-        let span = cx.span();
-        let sc = span.span_context();
-        if sc.is_valid() {
-            record.set_trace_context(sc.trace_id(), sc.span_id(), Some(sc.trace_flags()));
+        let parent = ctx.event_span(event).and_then(|span| {
+            let dispatch = self.dispatch.get()?.upgrade()?;
+            tracing_opentelemetry::get_otel_context(&span.id(), &dispatch)
+        });
+        if let Some(cx) = &parent {
+            let span = cx.span();
+            let sc = span.span_context();
+            if sc.is_valid() {
+                record.set_trace_context(sc.trace_id(), sc.span_id(), Some(sc.trace_flags()));
+            }
         }
         event.record(&mut Fields(&mut record));
-        self.0.emit(record);
+        // The SDK otherwise fills a missing trace ID from the ambient context,
+        // even for an explicitly parentless event.
+        let _root = event
+            .is_root()
+            .then(|| opentelemetry::Context::new().attach());
+        self.logger.emit(record);
     }
 }
 

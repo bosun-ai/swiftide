@@ -1,5 +1,9 @@
 //! Shared `GenAI` tracing callsites. Export and subscriber configuration belong to applications.
-use std::{cell::Cell, time::Instant};
+use std::{
+    cell::{Cell, RefCell},
+    collections::BTreeMap,
+    time::Instant,
+};
 use swiftide_core::chat_completion::{
     ChatCompletionRequest, ChatCompletionResponse, ChatCompletionStream, ChatMessage,
     ChatMessageContentPart, Usage, errors::LanguageModelError,
@@ -166,6 +170,19 @@ pub fn record_usage(tokens: &Usage) {
     }
 }
 
+/// Choices can finish out of order across separate provider events.
+pub fn record_finish_reason(index: u32, reason: &'static str) {
+    with_stream(|state| {
+        // Keep the usual single choice inline. Sparse provider indexes must
+        // never dictate an allocation size.
+        if index == 0 {
+            state.first_reason.set(Some(reason));
+        } else {
+            state.other_reasons.borrow_mut().insert(index, reason);
+        }
+    });
+}
+
 /// Call once for each decoded provider event carrying new output.
 pub fn received_chunk() {
     with_stream(|state| {
@@ -193,6 +210,8 @@ pub async fn stream(
         span,
         finished: Cell::new(false),
         latest_usage: Cell::new(None),
+        first_reason: Cell::new(None),
+        other_reasons: RefCell::default(),
     };
     let inner = OutsideStream(future.instrument(state.span.clone())).await;
     let mut inner = Some(inner);
@@ -232,13 +251,23 @@ struct StreamState {
     first: Cell<bool>,
     started: Instant,
     latest_usage: Cell<Option<Usage>>,
+    first_reason: Cell<Option<&'static str>>,
+    other_reasons: RefCell<BTreeMap<u32, &'static str>>,
 }
 impl Drop for StreamState {
     fn drop(&mut self) {
         if let Some(tokens) = self.latest_usage.take() {
             usage(&self.span, &tokens);
         }
+        super::set_finish_reasons(
+            &self.span,
+            self.first_reason
+                .get()
+                .into_iter()
+                .chain(self.other_reasons.get_mut().values().copied()),
+        );
         if !self.finished.get() {
+            let _entered = self.span.enter();
             self.span.record("swiftide.cancelled", true);
         }
     }

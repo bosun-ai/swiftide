@@ -314,12 +314,14 @@ impl<
                                     .record("gen_ai.response.model", &chunk.model);
                             }
                             #[cfg(feature = "otel")]
-                            super::record_reasons(
-                                chunk
-                                    .choices
-                                    .iter()
-                                    .filter_map(|choice| choice.finish_reason.as_ref()),
-                            );
+                            for choice in &chunk.choices {
+                                if let Some(reason) = choice.finish_reason {
+                                    swiftide_otel::telemetry::record_finish_reason(
+                                        choice.index,
+                                        super::finish_reason(reason),
+                                    );
+                                }
+                            }
                             let delta_message = chunk
                                 .choices
                                 .first()

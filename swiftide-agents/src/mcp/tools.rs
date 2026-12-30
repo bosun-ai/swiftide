@@ -94,10 +94,12 @@ impl<H: Service<RoleClient>> McpClient<H> {
         name: String,
         arguments: Option<JsonObject>,
     ) -> Result<CallToolResult> {
-        ensure!(
-            self.supports(|caps| caps.tools.is_some()),
-            "Server does not support tools"
-        );
+        if !self.supports(|caps| caps.tools.is_some()) {
+            #[cfg(feature = "otel")]
+            span.record("error.type", "unsupported_capability")
+                .record("otel.status_code", "ERROR");
+            anyhow::bail!("Server does not support tools");
+        }
         let mut params = CallToolRequestParams::new(name);
         params.arguments = arguments;
         let call = self.service.call_tool(params);
