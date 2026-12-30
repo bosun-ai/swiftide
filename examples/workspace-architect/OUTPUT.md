@@ -1,5 +1,7 @@
 # Example output
 
+> Migration note — the recorded run predates `swiftide::agents::mcp::McpClient`, the successor to the deprecated toolbox mentioned below.
+
 Real runs on the Swiftide repository (10 publishable crates), from a debug build started with
 `cargo run`, exactly as in the README. Nothing below is edited except where `...` marks trimmed
 lines.
