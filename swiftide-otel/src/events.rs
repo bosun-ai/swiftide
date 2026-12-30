@@ -116,17 +116,30 @@ pub struct GenAiEvents<L> {
 
 impl<L> GenAiEvents<L> {
     pub fn new(logger: L) -> Self {
-        Self::optional(Some(logger))
+        Self {
+            logger: Some(logger),
+            dispatch: OnceLock::new(),
+        }
     }
 
     /// Keep the layer registered when log export is configurable. Wrapping
     /// the layer in `Option` skips the dispatch registration needed to resolve
     /// explicit parents, so pass the optional logger here instead.
-    pub fn optional(logger: Option<L>) -> Self {
+    pub fn optional<S>(logger: Option<L>) -> impl Layer<S>
+    where
+        S: Subscriber + for<'a> LookupSpan<'a>,
+        L: Logger + Send + Sync + 'static,
+    {
+        let enabled = logger.is_some();
         Self {
             logger,
             dispatch: OnceLock::new(),
         }
+        .with_filter(tracing_subscriber::filter::filter_fn(move |meta| {
+            // Parent lookup requires visibility of spans. With no logger
+            // this layer must never enable a callsite on its own.
+            enabled && (meta.is_span() || meta.target() == "swiftide::events")
+        }))
     }
 }
 

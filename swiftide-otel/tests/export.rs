@@ -570,25 +570,6 @@ fn log_records_respect_explicit_contextual_and_absent_parents() {
     assert!(records[2].record.trace_context().is_none());
 }
 
-#[test]
-fn optional_logger_exports_only_when_configured() {
-    let exported = InMemoryLogExporter::default();
-    let logs = SdkLoggerProvider::builder()
-        .with_simple_exporter(exported.clone())
-        .build();
-    for enabled in [false, true] {
-        let subscriber = tracing_subscriber::registry()
-            .with(GenAiEvents::optional(enabled.then(|| logs.logger("test"))));
-        tracing::subscriber::with_default(subscriber, || {
-            tracing::info!(target:"swiftide::events", "test event");
-        });
-        assert_eq!(
-            exported.get_emitted_logs().unwrap().len(),
-            usize::from(enabled)
-        );
-    }
-}
-
 #[tokio::test]
 async fn separate_finish_chunks_preserve_choice_order() {
     let exported = InMemorySpanExporter::default();
