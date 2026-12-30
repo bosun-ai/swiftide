@@ -42,13 +42,13 @@ cargo test -p release-notes-agent --test mcp_observability -- --ignored
 ```
 
 The test checks the invoice calculation and payment terms. Expand the invoice agent's tool spans
-to see the nested MCP requests. Stop the local stack with `docker stop swiftide-genai`.
+to see `mcp.method.name` on each tool. Direct MCP client calls have separate client spans. Stop the local stack with `docker stop swiftide-genai`.
 
 ## Use an existing subscriber
 
 Enable Swiftide's `otel` feature. Compose the layers once when the application starts.
-Use matching versions of `opentelemetry` and `opentelemetry_sdk` (0.32) with
-`tracing-opentelemetry` (0.33). The following assumes configured providers.
+Use matching versions of `opentelemetry` and `opentelemetry_sdk` (0.33) with
+`tracing-opentelemetry` (0.34). The following assumes configured providers.
 
 ```rust
 use opentelemetry::{logs::LoggerProvider as _, metrics::MeterProvider as _, trace::TracerProvider as _};
@@ -71,6 +71,13 @@ Keep application parent spans enabled. Set incoming W3C context on the applicati
 `OpenTelemetrySpanExt::set_parent`. Install metric and event layers separately from trace
 sampling. Flush providers before exit, especially in short-lived commands.
 
+Swiftide defaults to `NO_CONTENT`. Adding the content layer opts into event excerpts
+(`EVENT_ONLY`). The [GenAI content conventions](https://github.com/open-telemetry/semantic-conventions-genai/blob/v0.1.0/docs/gen-ai/gen-ai-spans.md#content-capture-configuration)
+also specify `SPAN_ONLY` and `SPAN_AND_EVENT`. Swiftide does not support these modes yet.
+The [Rust span value API](https://docs.rs/opentelemetry/0.33.1/opentelemetry/enum.Value.html)
+cannot express the nested message maps required by the schema. The logs API supports them.
+Configure capture in code. Swiftide does not read `OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT`.
+
 The trace filter selects metadata only. For optional excerpts add
 `swiftide::otel::Content::new(redact)` as another layer. Supply a function taking `&str`
 and returning `Option<String>` that removes sensitive material or returns `None`.
@@ -86,8 +93,8 @@ These conventions are under development. The table describes this implementation
 | Operation | Signals and limits |
 | --- | --- |
 | Inference | Client span, request model, streaming, reported tokens, cache and reasoning counts, duration, first chunk and subsequent chunk intervals, token counters and histograms. Provider response fields vary. OpenAI-compatible endpoints use the client protocol identity. |
-| Content | Opt-in latest plain user text and assistant reply on non-streaming chat as structured inference details log attributes. The Rust span API cannot represent nested message maps. Tool excerpts use a Swiftide event after hooks. |
-| Agent and tool | Internal invocation, step and tool spans, tool call IDs, stop and approval metadata, inference and tool call counts, durations and tool errors. |
+| Content | Opt-in latest plain user text and assistant reply on non-streaming chat as structured inference details log attributes. The Rust span API cannot represent nested message maps. Tool excerpts use a Swiftide event after hooks. Retrieval excerpts use Swiftide fields. |
+| Agent and tool | Internal invocation, step and tool spans, tool call IDs, stop and approval metadata, inference and tool call counts, durations and exception events. Tool duration ends at execution completion, before ordered hooks and history writes. |
 | MCP | Client spans for list, get, read and call operations, plus operation duration. |
 | Pipelines | Indexing and query stages, retrieval count and duration, dense and sparse embeddings, reranking and scoring events. |
 | Tasks | Swiftide run, resume and branch spans. |
@@ -95,7 +102,7 @@ These conventions are under development. The table describes this implementation
 Per-operation token histograms include a zero sample when usage is unavailable, as specified for
 [inference](https://github.com/open-telemetry/semantic-conventions-genai/blob/v0.1.0/docs/gen-ai/gen-ai-token-metrics.md)
 and [embeddings](https://github.com/open-telemetry/semantic-conventions-genai/blob/v0.1.0/docs/gen-ai/client-embeddings.md).
-Usage counters only include positive reported counts. Aggregate counts use the `unknown` modality.
+Usage counters only include positive reported counts. Reported audio tokens use the `audio` modality. The remainder uses `unknown` when its modality is unavailable.
 Time to first chunk and subsequent intervals exclude empty events, usage updates and local snapshots.
 
 The Langfuse layer and feature remain available for compatibility and are deprecated.

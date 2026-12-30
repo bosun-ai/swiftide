@@ -306,6 +306,10 @@ impl<
                             #[cfg(feature = "otel")]
                             if first {
                                 swiftide_otel::telemetry::current_model()
+                                    .record(
+                                        "openai.response.service_tier",
+                                        chunk.service_tier.as_ref().map(super::chat_tier),
+                                    )
                                     .record("gen_ai.response.id", &chunk.id)
                                     .record("gen_ai.response.model", &chunk.model);
                             }

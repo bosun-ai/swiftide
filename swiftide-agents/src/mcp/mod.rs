@@ -243,7 +243,7 @@ impl<H: Service<RoleClient>> McpClient<H> {
         let request = {
             use futures_util::TryFutureExt as _;
             use tracing::Instrument as _;
-            request.inspect_err(|_| record_failure()).instrument(span)
+            request.inspect_err(record_request_error).instrument(span)
         };
         request
     }
@@ -259,14 +259,49 @@ fn request_span(method: &'static str, name: Option<&str>) -> tracing::Span {
         mcp.method.name = method,
         gen_ai.operation.name = tool.then_some("execute_tool"),
         gen_ai.tool.name = name.filter(|_| tool),
+        gen_ai.prompt.name = name.filter(|_| method == "prompts/get"),
+        rpc.status_code = Empty,
         otel.status_code = Empty,
         error.type = Empty
     )
 }
 
 #[cfg(feature = "otel")]
-fn record_failure() {
+fn adapter_span(name: &str) -> tracing::Span {
+    // Only the adapter knows this RPC implements the surrounding tool. A tool
+    // using the public MCP client can issue many independent requests.
+    let span = tracing::Span::current();
+    if span
+        .metadata()
+        .is_some_and(|m| m.target() == "swiftide::gen_ai" && m.name() == "tool")
+    {
+        span.record("mcp.method.name", "tools/call");
+        span
+    } else {
+        request_span("tools/call", Some(name))
+    }
+}
+
+#[cfg(feature = "otel")]
+fn record_request_error(error: &anyhow::Error) {
+    use rmcp::ServiceError;
+    match error.downcast_ref::<ServiceError>() {
+        Some(ServiceError::McpError(data)) => {
+            let code = data.code.0.to_string();
+            tracing::Span::current().record("rpc.status_code", code.as_str());
+            record_failure(&code);
+        }
+        Some(ServiceError::Timeout { .. }) => record_failure("timeout"),
+        Some(ServiceError::TransportClosed) => record_failure("transport_closed"),
+        Some(ServiceError::TransportSend(_)) => record_failure("transport_send"),
+        _ if error.is::<tokio::time::error::Elapsed>() => record_failure("timeout"),
+        _ => record_failure("_OTHER"),
+    }
+}
+
+#[cfg(feature = "otel")]
+fn record_failure(kind: &str) {
     tracing::Span::current()
         .record("otel.status_code", "ERROR")
-        .record("error.type", "_OTHER");
+        .record("error.type", kind);
 }

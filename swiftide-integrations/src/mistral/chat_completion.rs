@@ -130,6 +130,8 @@ impl Mistral {
             })
             .map_err(LanguageModelError::permanent)?;
         }
+        #[cfg(feature = "otel")]
+        crate::inference_telemetry::record_request(&body);
         Ok(body)
     }
 

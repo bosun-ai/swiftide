@@ -505,6 +505,7 @@ impl Agent {
             let agent = scopeguard::ScopeGuard::into_inner(agent);
             agent.invocation_usage.record(&span);
             if result.is_err() {
+                tracing::event!(name: "gen_ai.invoke_agent.exception", target:"swiftide::events", tracing::Level::WARN, exception.type="agent_error");
                 span.record("error.type", "agent_error")
                     .record("otel.status_code", "ERROR")
                     .record("swiftide.stop_reason", "error");

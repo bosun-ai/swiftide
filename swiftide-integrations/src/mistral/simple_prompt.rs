@@ -24,6 +24,8 @@ impl SimplePrompt for Mistral {
             None,
             false,
         );
+        #[cfg(feature = "otel")]
+        span.record("gen_ai.prompt.name", prompt.template_name());
         let call = async {
             let request =
                 ChatCompletionRequest::from(vec![ChatMessage::new_user(prompt.render()?)]);
