@@ -18,14 +18,14 @@ swiftide-core = { path = "../swiftide-core", version = "0.35" }
 futures-util.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
-opentelemetry = "0.32"
-tracing-opentelemetry = "0.33"
+opentelemetry = "0.33"
+tracing-opentelemetry = "0.34"
 
 [lints]
 workspace = true
 
 [dev-dependencies]
-opentelemetry_sdk = { version = "0.32", features = ["testing"] }
+opentelemetry_sdk = { version = "0.33", features = ["testing"] }
 tokio.workspace = true
 
 [[bench]]

@@ -13,9 +13,9 @@ keywords = ["agents", "swiftide", "release-notes", "mcp", "opentelemetry"]
 categories = ["command-line-utilities"]
 
 [dependencies]
-opentelemetry = "0.32"
-opentelemetry_sdk = "0.32"
-opentelemetry-otlp = { version = "0.32", features = ["reqwest-blocking-client"] }
+opentelemetry = "0.33"
+opentelemetry_sdk = "0.33"
+opentelemetry-otlp = { version = "0.33", features = ["reqwest-blocking-client"] }
 swiftide = { path = "../../swiftide", default-features = false, features = [
   "macros",
   "swiftide-agents",
