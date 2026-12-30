@@ -446,6 +446,14 @@ fn trace_tool_output(tool_call: &ToolCall, output: &ToolOutput) {
         output.as_text(),
     );
     if cfg!(feature = "langfuse") {
+        // With both layers, the GenAI execution has already closed. Give the
+        // legacy output its own scope so it cannot overwrite the parent step.
+        #[cfg(all(feature = "otel", feature = "langfuse"))]
+        let _legacy = tracing::info_span!("tool",
+            otel.name = %format_args!("tool.{}", tool_call.name()),
+            gen_ai.tool.call.id = tool_call.id()
+        )
+        .entered();
         debug!(
             langfuse.output = %output,
             langfuse.input = tool_call.args(),
