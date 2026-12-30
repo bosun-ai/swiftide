@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798638304768,
+  "lastUpdate": 1798638322746,
   "repoUrl": "https://github.com/bosun-ai/swiftide",
   "entries": {
     "Rust Benchmark": [
@@ -41555,6 +41555,114 @@ window.BENCHMARK_DATA = {
             "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
             "value": 2099440,
             "range": "± 8636",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "timonv@gmail.com",
+            "name": "Timon Vonk",
+            "username": "timonv"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f80a1fc2c1c35200135c2f1c67849def14386dac",
+          "message": "fix(langfuse): split ingestion batches by serialized size (#1298)\n\n## Why\n\nOne large trace could take every event queued in the same five seconds\ndown with it. Swiftide drained the queue into one POST. A 413 or\nconnection failure returned before the per-event retry logic ran, so the\nentire request was lost. The batching code matches revision `d717a45d`.\n\n## What changed\n\n- Split requests at the [Langfuse ingestion API’s 3.5 MB\nlimit](https://github.com/langfuse/langfuse/blob/v3.227.3/fern/apis/server/definition/ingestion.yml#L18-L28).\nCount serialized JSON bytes, including the envelope and commas, without\nallocating a second copy of the payload.\n- If a server enforces a lower limit, split only the request it rejected\nwith 413. Skip an event that cannot fit on its own and continue with its\nneighbors.\n- Retry transport failures, 429s and 5xx responses on later flushes.\nPreserve event IDs for deduplication and stop after three attempts.\nAcknowledged events stay out of the retry queue.\n- Keep network I/O outside the queue lock. Log counts and status\ninformation without server messages that might echo trace data.\n\nNo public API, dependency or schema changes.\n\n## Measured before and after\n\nI compiled [the deployed\nrevision](https://github.com/bosun-ai/swiftide/commit/d717a45dbe4235ab02bd82001687e6ce93adbe2e)\nand [the\nfix](https://github.com/bosun-ai/swiftide/commit/7768689470acfe5c0e02f4b0167a8ae7135ccfe8)\nseparately. A local Python HTTP server read the POST bodies from both\nRust clients, checked their lengths, and recorded each event ID and\nresponse. These are synthetic inputs, including escaped characters and\nUTF-8. Each case ran four flushes.\n\n| Case | Before, bytes per POST | After, bytes per POST | Unique IDs\naccepted, before → after |\n| --- | --- | --- | --- |\n| Four 1 MB events | 4,000,015 (413) | 3,000,014 + 1,000,012 | 0/4 → 4/4\n|\n| Exactly at the limit | 3,500,000 | 3,500,000 | 2/2 → 2/2 |\n| One byte over | 3,500,001 (413) | 1,000,012 + 2,500,000 | 0/2 → 2/2 |\n| Oversized middle event | 3,500,403 (413) | 413 | 0/3 → 2/3 |\n| Proxy with 500-byte limit | 815 (413) | 815 (413), then 413 + 413 |\n0/4 → 4/4 |\n| Disconnect before acceptance | 413 | 413, then 413 on next flush | 0/2\n→ 2/2 |\n\nWith a 500-byte proxy limit and one event too large to fit, the server\naccepted IDs 1, 2 and 4 exactly once. ID 3 was rejected on its own. The\nqueue was empty after the first flush.\n\nA persistent 503 on the middle of three requests produced attempts in\norder **1, 2, 3, 2, 2**. The first and third events succeeded once each.\nThe failed event stopped after three attempts. The concurrent enqueue\ntest also verifies that a new event can enter the queue while the server\nholds a connection open.\n\n**Lost response caveat** — When the receiver accepted a request and then\ndisconnected without replying, the next flush sent the same IDs again.\nThe test receiver recorded two submissions per ID. Exactly-once storage\nrelies on Langfuse's [event ID\ndeduplication](https://github.com/langfuse/langfuse/blob/v3.227.3/fern/apis/server/definition/ingestion.yml#L18-L23).\n\n<details>\n<summary>Reproduce the 4 MB regression with the committed Wiremock\ntest</summary>\n\nRun from a checkout containing both commits. Separate target directories\nprevent Cargo from reusing a test executable across archives. The first\ncommit adds the test to the old implementation and should fail.\n\n```sh\nfor rev in a14be69 7768689; do\n  dir=$(mktemp -d)\n  git archive \"$rev\" | tar -xf - -C \"$dir\"\n  cargo test --target-dir \"$dir/target\" --locked --manifest-path \"$dir/Cargo.toml\" -p swiftide-langfuse \\\n    splits_by_serialized_bytes_and_delivers_each_event_once -- --nocapture\ndone\n```\n\n```text\na14be69  Request bytes [4000015], accepted 0/4\n7768689  Request bytes [3000014, 1000012], accepted 4/4\n```\n</details>\n\n## Checks\n\n- All 20 Langfuse tests passed. The HTTP integration suite passed 20\nconsecutive runs and the disconnect test passed 10.\n- Local workspace Clippy with warnings denied, formatting and spelling\npassed.\n- [CI dependency\nlint](https://github.com/bosun-ai/swiftide/actions/runs/52749441025/job/163262402660)\nand local `cargo deny` flagged\n[RUSTSEC-2026-0733](https://rustsec.org/advisories/RUSTSEC-2026-0733) in\nthe existing `eventsource-stream 0.2.3` dependency. The lockfile is\nidentical to master.\n\n<!-- This is an auto-generated comment: release notes by coderabbit.ai\n-->\n\n<!-- coderabbit-ai-generated:v1 -->\n\n## Summary by CodeRabbit\n\n* **Bug Fixes**\n* Improved handling of oversized event batches by splitting them into\nsmaller requests, including when the service rejects a batch for its\nsize.\n* Added bounded retries for temporary service and network failures.\nEvents that cannot be sent are reported as errors.\n* Prevented sensitive server details from appearing in logs when a batch\nis rejected.\n* **Tests**\n* Added coverage for batch limits, rejected requests, partial failures,\nand retry behavior.\n\n<!-- end of auto-generated comment: release notes by coderabbit.ai -->",
+          "timestamp": "2026-12-30T14:35:32+01:00",
+          "tree_id": "22818402a8f732030a5134ca7460cda7f22d4426",
+          "url": "https://github.com/bosun-ai/swiftide/commit/f80a1fc2c1c35200135c2f1c67849def14386dac"
+        },
+        "date": 1798638320375,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "load_1",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "load_10",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "run_local_pipeline",
+            "value": 0,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redis",
+            "value": 488358,
+            "range": "± 90480",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache/redb",
+            "value": 144993,
+            "range": "± 7487",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/8",
+            "value": 1441,
+            "range": "± 1668",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/32",
+            "value": 5442,
+            "range": "± 5116",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/128",
+            "value": 21009,
+            "range": "± 20043",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/2",
+            "value": 4148640,
+            "range": "± 18036",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/2",
+            "value": 2079867,
+            "range": "± 7854",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/8",
+            "value": 16586133,
+            "range": "± 53892",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/8",
+            "value": 2082456,
+            "range": "± 6915",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/32",
+            "value": 66176345,
+            "range": "± 211249",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
+            "value": 2098010,
+            "range": "± 19573",
             "unit": "ns/iter"
           }
         ]
