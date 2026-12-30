@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798670555167,
+  "lastUpdate": 1798670961766,
   "repoUrl": "https://github.com/bosun-ai/swiftide",
   "entries": {
     "Rust Benchmark": [
@@ -42785,6 +42785,108 @@ window.BENCHMARK_DATA = {
             "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
             "value": 2131858,
             "range": "± 6628",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "timonv@gmail.com",
+            "name": "Timon Vonk",
+            "username": "timonv"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2fc1e957bf6b683675176510b59245257fbd1eb9",
+          "message": "perf(indexing): skip failure history for uncached streams (#1310)\n\nFiltered failures used to leave a source ID in memory until the run\nended even when no cache could use it. Enable tracking before polling\ncached pipelines, including upstream merged branches. Split dispatch\nstarts early, so it conservatively keeps tracking in case a branch adds\na cache.\n\nWith 131,072 inputs and 50% filtered failures, live heap at 122,880\ninputs fell from 2,284,082 to 55,850 bytes. Both runs stored 65,536\noutputs. All 67 indexing library tests and release Clippy passed,\nincluding a late cache after a merge. No public API changes. Merge after\n#1309.\n\n<!-- This is an auto-generated comment: release notes by coderabbit.ai\n-->\n\n<!-- coderabbit-ai-generated:v1 -->\n\n## Summary by CodeRabbit\n\n* **Bug Fixes**\n* Failure tracking now reflects pipeline failures only when tracking is\nenabled, including across merged and split pipelines.\n\n<!-- end of auto-generated comment: release notes by coderabbit.ai -->",
+          "timestamp": "2026-12-30T22:38:11Z",
+          "tree_id": "9d452a5b93ecd0eac08bce32e784bfed57274b44",
+          "url": "https://github.com/bosun-ai/swiftide/commit/2fc1e957bf6b683675176510b59245257fbd1eb9"
+        },
+        "date": 1798670958350,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "load_files_1",
+            "value": 20196,
+            "range": "± 199",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "load_files_10",
+            "value": 58464,
+            "range": "± 269",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache_warm/redis",
+            "value": 1528788,
+            "range": "± 104018",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache_warm/redb",
+            "value": 285504,
+            "range": "± 7112",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/8",
+            "value": 1851,
+            "range": "± 1255",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/32",
+            "value": 6751,
+            "range": "± 4550",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/128",
+            "value": 26259,
+            "range": "± 17633",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/2",
+            "value": 4154043,
+            "range": "± 10683",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/2",
+            "value": 2080856,
+            "range": "± 11843",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/8",
+            "value": 16637865,
+            "range": "± 46408",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/8",
+            "value": 2089596,
+            "range": "± 5175",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/32",
+            "value": 66374578,
+            "range": "± 488156",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
+            "value": 2108119,
+            "range": "± 6289",
             "unit": "ns/iter"
           }
         ]
