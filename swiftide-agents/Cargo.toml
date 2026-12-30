@@ -54,7 +54,7 @@ wiremock.workspace = true
 test-log.workspace = true
 temp-dir.workspace = true
 insta.workspace = true
-rmcp = { workspace = true, features = ["server"] }
+rmcp = { workspace = true, features = ["server", "transport-child-process", "transport-streamable-http-client-reqwest"] }
 tracing-subscriber.workspace = true
 
 [lints]

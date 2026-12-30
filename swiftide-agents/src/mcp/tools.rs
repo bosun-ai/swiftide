@@ -1,0 +1,309 @@
+use super::{Filter, McpClient, resources};
+use anyhow::{Context as _, Result, ensure};
+use async_trait::async_trait;
+use rmcp::{
+    RoleClient, Service,
+    model::{self, CallToolRequestParams, CallToolResult, ContentBlock, JsonObject},
+};
+use serde_json::json;
+use std::{borrow::Cow, collections::HashSet, sync::Arc};
+use swiftide_core::{
+    AgentContext, Tool, ToolBox,
+    chat_completion::{ToolCall, ToolOutput, ToolSpec, errors::ToolError},
+};
+
+impl<H: Service<RoleClient>> McpClient<H> {
+    /// Only expose these original server tool names. Replaces any previous filter.
+    #[must_use]
+    pub fn allow(mut self, names: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        Arc::make_mut(&mut self.options).filter =
+            Some(Filter::Allow(names.into_iter().map(Into::into).collect()));
+        self
+    }
+
+    /// Hide these original server tool names. Replaces any previous filter.
+    #[must_use]
+    pub fn deny(mut self, names: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        Arc::make_mut(&mut self.options).filter =
+            Some(Filter::Deny(names.into_iter().map(Into::into).collect()));
+        self
+    }
+
+    /// List all tools with their original schemas and metadata, regardless of agent filters.
+    ///
+    /// # Errors
+    /// Returns request failures.
+    pub async fn list_tools(&self) -> Result<Vec<model::Tool>> {
+        if !self.supports(|caps| caps.tools.is_some()) {
+            return Ok(vec![]);
+        }
+        self.request(self.service.list_all_tools()).await
+    }
+
+    /// Invoke an original server tool directly and return its full response, including errors.
+    ///
+    /// # Errors
+    /// Returns an error for unsupported tools or a failed request.
+    pub async fn call_tool(
+        &self,
+        name: impl Into<String>,
+        arguments: Option<JsonObject>,
+    ) -> Result<CallToolResult> {
+        ensure!(
+            self.supports(|caps| caps.tools.is_some()),
+            "Server does not support tools"
+        );
+        let mut params = CallToolRequestParams::new(name.into());
+        params.arguments = arguments;
+        self.request(self.service.call_tool(params)).await
+    }
+}
+
+#[derive(Clone)]
+enum Action {
+    Call { original: String, wrapped: bool },
+    List,
+    Templates,
+    Read,
+}
+
+struct AgentTool<H: Service<RoleClient>> {
+    client: McpClient<H>,
+    spec: ToolSpec,
+    action: Action,
+}
+
+impl<H: Service<RoleClient>> Clone for AgentTool<H> {
+    fn clone(&self) -> Self {
+        Self {
+            client: self.client.clone(),
+            spec: self.spec.clone(),
+            action: self.action.clone(),
+        }
+    }
+}
+
+fn registered_name(server: &str, tool: &str) -> String {
+    let sanitize = |c: char| {
+        if c.is_ascii_alphanumeric() || c == '-' {
+            c
+        } else {
+            '_'
+        }
+    };
+    let prefix_len = 63_usize.saturating_sub(tool.chars().count()).max(1);
+    server
+        .chars()
+        .take(prefix_len)
+        .chain(['_'])
+        .chain(tool.chars())
+        .take(64)
+        .map(sanitize)
+        .collect()
+}
+
+// A strict function schema cannot express arbitrary maps. In that case the model
+// supplies the original JSON object as a string and we decode it before dispatch.
+fn server_tool_spec(
+    prefix: &str,
+    name: &str,
+    description: Option<&str>,
+    input: Arc<JsonObject>,
+) -> Result<(ToolSpec, bool)> {
+    let mut spec = ToolSpec {
+        name: registered_name(prefix, name),
+        description: description.unwrap_or(name).to_owned(),
+        parameters_schema: Some(schemars::Schema::try_from(serde_json::Value::Object(
+            Arc::unwrap_or_clone(input),
+        ))?),
+    };
+    if spec.strict_parameters_schema().is_ok() {
+        return Ok((spec, false));
+    }
+    let schema = serde_json::to_string(&spec.parameters_schema)?;
+    spec.parameters_schema = Some(schemars::Schema::try_from(json!({
+        "type":"object",
+        "properties":{
+            "arguments":{
+                "type":"string",
+                "description":format!("JSON object matching {schema}")
+            }
+        },
+        "required":["arguments"]
+    }))?);
+    Ok((spec, true))
+}
+
+#[async_trait]
+impl<H: Service<RoleClient>> ToolBox for McpClient<H> {
+    fn name(&self) -> Cow<'_, str> {
+        if let Some(name) = self
+            .options
+            .name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return name.into();
+        }
+        self.service
+            .peer_info()
+            .as_ref()
+            .and_then(|p| p.server_info.as_ref())
+            .map(|s| s.name.trim())
+            .filter(|s| !s.is_empty())
+            .map_or(Cow::Borrowed("mcp"), |s| Cow::Owned(s.to_owned()))
+    }
+
+    async fn available_tools(&self) -> Result<Vec<Box<dyn Tool>>> {
+        let prefix = self.name();
+        let mut tools = Vec::new();
+        let mut names = HashSet::new();
+        let mut register = |spec: ToolSpec, action: Action| -> Result<()> {
+            ensure!(
+                names.insert(spec.name.clone()),
+                "MCP tools conflict after renaming: {}",
+                spec.name
+            );
+            tools.push(Box::new(AgentTool {
+                client: self.clone(),
+                spec,
+                action,
+            }) as Box<dyn Tool>);
+            Ok(())
+        };
+        for tool in self.list_tools().await? {
+            let original = tool.name.into_owned();
+            match &self.options.filter {
+                Some(Filter::Allow(list)) if !list.contains(&original) => continue,
+                Some(Filter::Deny(list)) if list.contains(&original) => continue,
+                _ => {}
+            }
+            let (spec, wrapped) = server_tool_spec(
+                &prefix,
+                &original,
+                tool.description.as_deref(),
+                tool.input_schema,
+            )?;
+            register(spec, Action::Call { original, wrapped })?;
+        }
+        if self.options.resources && self.supports(|caps| caps.resources.is_some()) {
+            for (name, description, action) in [
+                (
+                    "list_resources",
+                    "List available MCP resources",
+                    Action::List,
+                ),
+                (
+                    "list_resource_templates",
+                    "List MCP resource URI templates",
+                    Action::Templates,
+                ),
+                ("read_resource", "Read an MCP resource by URI", Action::Read),
+            ] {
+                let mut builder = ToolSpec::builder();
+                builder
+                    .name(registered_name(&prefix, name))
+                    .description(description);
+                if matches!(action, Action::Read) {
+                    builder.parameters_schema(schemars::Schema::try_from(json!({
+                        "type": "object",
+                        "properties": {"uri": {"type": "string"}},
+                        "required": ["uri"]
+                    }))?);
+                }
+                register(builder.build()?, action)?;
+            }
+        }
+        Ok(tools)
+    }
+}
+
+#[async_trait]
+impl<H: Service<RoleClient>> Tool for AgentTool<H> {
+    fn name(&self) -> Cow<'_, str> {
+        self.spec.name.as_str().into()
+    }
+    fn tool_spec(&self) -> ToolSpec {
+        self.spec.clone()
+    }
+    async fn invoke(
+        &self,
+        _context: &dyn AgentContext,
+        call: &ToolCall,
+    ) -> Result<ToolOutput, ToolError> {
+        let args: Option<JsonObject> = call.args().map(serde_json::from_str).transpose()?;
+        let field = |key: &str| {
+            args.as_ref()
+                .and_then(|a| a.get(key)?.as_str())
+                .with_context(|| format!("Expected string argument {key}"))
+        };
+        let text = match &self.action {
+            Action::Call { original, wrapped } => {
+                let arguments = if *wrapped {
+                    Some(serde_json::from_str(field("arguments")?)?)
+                } else {
+                    args
+                };
+                let result = self.client.call_tool(original, arguments).await?;
+                let failed = result.is_error.unwrap_or_default();
+                let text = render(result);
+                if failed {
+                    return Ok(ToolOutput::fail(text));
+                }
+                text
+            }
+            Action::List => {
+                let mut resources = self.client.list_resources().await?;
+                for resource in &mut resources {
+                    resource.meta = None;
+                    resource.icons = None;
+                }
+                serde_json::to_string(&resources)?
+            }
+            Action::Templates => {
+                let mut templates = self.client.list_resource_templates().await?;
+                for template in &mut templates {
+                    template.meta = None;
+                    template.icons = None;
+                }
+                serde_json::to_string(&templates)?
+            }
+            Action::Read => self
+                .client
+                .read_resource(field("uri")?)
+                .await?
+                .contents
+                .into_iter()
+                .map(resources::render)
+                .collect::<Vec<_>>()
+                .join("\n"),
+        };
+        Ok(ToolOutput::text(text))
+    }
+}
+
+fn render(result: CallToolResult) -> String {
+    let mut parts: Vec<String> = result
+        .content
+        .into_iter()
+        .map(|block| match block {
+            ContentBlock::Text(t) => t.text,
+            ContentBlock::Image(i) => format!("[Image ({})]", i.mime_type),
+            ContentBlock::Audio(a) => format!("[Audio ({})]", a.mime_type),
+            ContentBlock::Resource(r) => resources::render(r.resource),
+            ContentBlock::ResourceLink(r) => format!("{} ({})", r.name, r.uri),
+            _ => "[Unsupported MCP content]".into(),
+        })
+        .collect();
+    if let Some(value) = result.structured_content {
+        let json = value.to_string();
+        if !parts.contains(&json) {
+            parts.push(json);
+        }
+    }
+    if parts.is_empty() && result.is_error == Some(true) {
+        return "MCP tool failed".into();
+    }
+    parts.join("\n")
+}

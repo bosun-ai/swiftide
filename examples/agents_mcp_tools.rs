@@ -2,12 +2,8 @@
 //!
 //! The agent in this example prints all messages using a channel.
 use anyhow::Result;
-use rmcp::{
-    ServiceExt as _,
-    model::{ClientCapabilities, ClientConfig, Implementation},
-    transport::{ConfigureCommandExt as _, TokioChildProcess},
-};
-use swiftide::agents::{self, tools::mcp::McpToolbox};
+use rmcp::transport::{ConfigureCommandExt as _, TokioChildProcess};
+use swiftide::agents::{self, mcp::McpClient};
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -31,29 +27,10 @@ async fn main() -> Result<()> {
     // ANCHOR_END: channel
 
     // ANCHOR: tools
-    // First set up our client info to identify ourselves to the server
-    let client_info = ClientConfig::new(
-        ClientCapabilities::default(),
-        Implementation::new("swiftide-example", env!("CARGO_PKG_VERSION")),
-    );
-
-    // Use `rmcp` to start the server
-    let running_service = client_info
-        .serve(TokioChildProcess::new(
-            tokio::process::Command::new("npx").configure(|cmd| {
-                cmd.args(["-y", "@modelcontextprotocol/server-everything"]);
-            }),
-        )?)
-        .await?;
-
-    // Create a toolbox from the running server, and only use the `add` tool
-    //
-    // A toolbox reveals it's tools to the swiftide agent the first time it starts (if the state of
-    // the agent was pending). You can add as many toolboxes as you want. MCP services are an
-    // implmenentation of a toolbox. A list of tools is another.
-    let everything_toolbox = McpToolbox::from_running_service(running_service)
-        .with_whitelist(["add"])
-        .to_owned();
+    let transport = TokioChildProcess::new(tokio::process::Command::new("npx").configure(|cmd| {
+        cmd.args(["-y", "@modelcontextprotocol/server-everything"]);
+    }))?;
+    let everything_toolbox = McpClient::connect(transport).await?.allow(["add"]);
     // ANCHOR_END: tools
 
     // ANCHOR: agent

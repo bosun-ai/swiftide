@@ -59,8 +59,7 @@ If you pass `default-features = false`, add `macros` back to use `#[swiftide::to
 6. **Call `without_default_stop_tool()` before `.tools(...)`** when you supply your own
    `StopWithArgs`. `.tools(..)` merges in the default tools when it is called, and calling it
    again replaces the earlier list.
-7. **MCP tools are named `<server>:<tool>`.** OpenAI rejects `:` in tool names; the
-   release-notes-agent showcase wraps the toolbox to rename them (`references/agents.md`).
+7. MCP tools use provider-safe names. Filter by the original server tool names.
 8. **`StopReason::NoNewMessages`** is reported both when the model answers without a tool call and
    when `.limit(n)` is reached. `limit` counts completions per `query`.
 9. **Use the same embedding model for indexing and querying**, and set the store's
@@ -139,8 +138,8 @@ Key APIs: `agent.query(prompt)` (runs until stop), `agent.query_once(prompt)`, `
 Structured output: `StopWithArgs::with_parameters_schema(schema_for!(MyType))`, then read
 `StopReason::RequestedByTool(_, Some(payload))` and deserialize. Human approval: wrap a tool in
 `ApprovalRequired::new(tool)`, then `agent.context().feedback_received(&tool_call,
-&ToolFeedback::approved())` and `agent.run()`. MCP: `McpToolbox::try_from_transport(transport)` or
-`McpToolbox::from_running_service(service)`, then `.with_whitelist([...])` and `add_toolbox`.
+&ToolFeedback::approved())` and `agent.run()`. MCP: `McpClient::connect(transport)` or
+`McpClient::from_running_service(service)`, then `.allow([...])` and `add_toolbox`.
 Details and full snippets: `references/agents.md`.
 
 ## Tasks

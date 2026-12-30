@@ -93,7 +93,7 @@ graph TD
 ### Run an agent
 
 1. Build the agent with `Agent::builder()` (`swiftide-agents`). Set an LLM (a `ChatCompletion` such as `OpenAI` or `Anthropic` from `swiftide-integrations`), tools, and hooks such as `before_completion` or `after_tool`.
-2. Tools come from `#[tool]` or `#[derive(Tool)]` (`swiftide-macros`), from built-in control tools such as `Stop`, from `swiftide-agents-contrib` (`ReadFile`, `ApplyPatch`) or from an `McpToolbox`.
+2. Tools come from `#[tool]` or `#[derive(Tool)]` (`swiftide-macros`), from built-in control tools such as `Stop`, from `swiftide-agents-contrib` (`ReadFile`, `ApplyPatch`) or from an `McpClient`.
 3. The agent uses `DefaultContext` unless you supply another `AgentContext`. `DefaultContext` keeps the `MessageHistory` and runs commands through a `ToolExecutor`, `LocalExecutor` by default.
 4. The agent loops: it requests a completion, runs the returned `ToolCall`s via the context, and appends the `ToolOutput`s to the history.
 5. The loop ends when a stop tool runs or an error occurs. `State` and `StopReason` record why it stopped.
@@ -123,7 +123,7 @@ graph TD
 
 - **Feature flags in `swiftide`.** The facade's default feature is `macros`. Most provider and storage flags forward to the same-named feature in `swiftide-integrations`. `swiftide-agents` implies `swiftide-tasks`. The `agents-contrib-*` flags enable individual contrib capabilities.
 - **Feature flags in `swiftide-integrations`.** Each integration module is compiled only when its same-named feature is enabled.
-- **Feature flags in other crates.** `swiftide-agents` has `mcp` (for `McpToolbox`), `json-schema` and `langfuse`. In `swiftide-agents-contrib` every capability (`context-management`, `file-tools`, `planning`, `lazy-executor`) is off by default and never registers itself on an agent. `swiftide-core` has `metrics`, `test-utils`, `truncate-debug`, `openai` and `qdrant`; its default feature is spelled `defaults`, so it is not the default set. `swiftide-indexing` has only an empty `tree-sitter` flag.
+- **Feature flags in other crates.** `swiftide-agents` has `mcp` (for `McpClient`), `json-schema` and `langfuse`. In `swiftide-agents-contrib` every capability (`context-management`, `file-tools`, `planning`, `lazy-executor`) is off by default and never registers itself on an agent. `swiftide-core` has `metrics`, `test-utils`, `truncate-debug`, `openai` and `qdrant`; its default feature is spelled `defaults`, so it is not the default set. `swiftide-indexing` has only an empty `tree-sitter` flag.
 - **Langfuse observability.** Add `LangfuseLayer` (`swiftide-langfuse`) to a `tracing` subscriber. It reads spans and events with `langfuse.*` fields, including `langfuse.usage` built from `Usage` (`swiftide-core`). The `langfuse` feature of `swiftide-agents` adds `langfuse.input` and `langfuse.output` fields. These are emitted at `debug` level, so the subscriber needs a DEBUG filter.
 - **Langfuse credentials and delivery.** `LangfuseLayer::default()` reads `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and optionally `LANGFUSE_URL`, and panics if the keys are missing. `LangfuseBatchManager` sends batches every 5 seconds, retries 429/5xx responses up to 3 attempts, and flushes on drop.
 - **Error handling.** Error types are specific to each layer: `LanguageModelError` and `CommandError` (`swiftide-core`), `AgentError` and `AgentBuilderError` (`swiftide-agents`), and `NodeError` and `TaskError` (`swiftide-tasks`). `tool_derive_impl` (`swiftide-macros`) returns a `syn::Result`, so macro errors become compile errors.

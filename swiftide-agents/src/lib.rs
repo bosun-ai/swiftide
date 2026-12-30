@@ -53,6 +53,8 @@ mod default_context;
 mod duplicate_tools;
 pub mod errors;
 pub mod hooks;
+#[cfg(feature = "mcp")]
+pub mod mcp;
 mod state;
 mod task_agent;
 #[deprecated(

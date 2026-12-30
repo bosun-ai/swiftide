@@ -211,9 +211,7 @@ Use a remote toolbox to give an agent access to an indexed runbook collection in
 to a viewer token for the document namespace and use HTTPS for a remote deployment.
 
 Enable Swiftide's `mcp` feature. Add `rmcp` as a direct dependency with
-`client`, `reqwest`, and `transport-streamable-http-client-reqwest`. Match the
-`rmcp` version to the one used by `swiftide-agents`. Swiftide 0.34.0 uses `rmcp`
-2.2, and this branch's version is in [Cargo.toml](Cargo.toml).
+`client`, `reqwest`, and `transport-streamable-http-client-reqwest`. Use the `rmcp` version in [Cargo.toml](Cargo.toml).
 
 ```rust
 use std::env;
@@ -221,21 +219,31 @@ use std::env;
 use rmcp::transport::{
     StreamableHttpClientTransport, streamable_http_client::StreamableHttpClientTransportConfig,
 };
-use swiftide::agents::tools::mcp::McpToolbox;
+use swiftide::agents::mcp::McpClient;
 
-async fn loom_toolbox() -> anyhow::Result<McpToolbox> {
+async fn loom_toolbox() -> anyhow::Result<McpClient> {
     let config = StreamableHttpClientTransportConfig::with_uri(env::var("LOOM_MCP_URL")?)
         .auth_header(env::var("LOOM_TOKEN")?);
     let transport = StreamableHttpClientTransport::from_config(config);
-    let mut toolbox = McpToolbox::try_from_transport(transport).await?;
-    toolbox.with_whitelist(["loom_knowledge_search"]);
-    Ok(toolbox)
+    let toolbox = McpClient::connect(transport).await?;
+    Ok(toolbox.allow(["loom_knowledge_search"]))
 }
 ```
 
 Call `.add_toolbox(loom_toolbox().await?)` on the agent builder in the
 [MCP example](examples/agents_mcp_tools.rs). The allowlist exposes only document
 search to the agent. The viewer token supplies the underlying read permissions.
+
+`McpClient` implements `ToolBox` directly. Clone it before passing it to the agent to
+share the connection with your application. Call `list_prompts()` and `get_prompt(name, args)`
+for user-selected prompts, or `list_resources()` and `read_resource(uri)` for context.
+Use `with_resource_tools()` only if the agent may list and read resources itself.
+The `allow` and `deny` filters apply only to server tools exposed to the agent.
+
+When migrating from `McpToolbox`, replace `try_from_transport` with `McpClient::connect`.
+The consuming methods `allow` and `deny` take original server names. Agent tools now use
+`server_tool` names with unsupported characters replaced by underscores and a 64-character
+limit. Use `with_name` to distinguish servers that share a name.
 
 ## Typed Task Graphs
 
