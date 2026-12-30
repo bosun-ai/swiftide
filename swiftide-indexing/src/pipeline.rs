@@ -1,5 +1,8 @@
 use anyhow::Result;
-use futures_util::{StreamExt, TryFutureExt, TryStreamExt, stream::TryChunksError};
+use futures_util::{
+    Stream, StreamExt, TryFutureExt, TryStreamExt,
+    stream::{self, TryChunksError},
+};
 use swiftide_core::{
     BatchableTransformer, ChunkerTransformer, Loader, NodeCache, Persist, SimplePrompt,
     Transformer, WithBatchIndexingDefaults, WithIndexingDefaults,
@@ -22,16 +25,27 @@ use std::{
 use swiftide_core::indexing::{EmbedMode, IndexingStream, Node};
 use uuid::Uuid;
 
-/// Returns the error an upstream step failed with when batching nodes.
+/// Collects nodes into batches of at most `batch_size`.
 ///
-/// `TryChunksError` formats as its inner error but does not expose it as a `source`, so
-/// converting it into an `anyhow::Error` would hide the original error (e.g. a
-/// `LanguageModelError`) from `downcast_ref`, `chain` and `root_cause`. The nodes buffered so
-/// far are dropped, as the stream fails on this error anyway.
-fn upstream_error<T>(
-    TryChunksError(_buffered, error): TryChunksError<T, anyhow::Error>,
-) -> anyhow::Error {
-    error
+/// An error of an earlier step is passed on after the nodes that were collected before it.
+/// Dropping them would lose healthy nodes without a trace once `filter_errors` removes the error.
+///
+/// The original error is passed on instead of the `TryChunksError`, which formats as its inner
+/// error but does not expose it as a `source`. Converting that into an `anyhow::Error` would hide
+/// the original error (e.g. a `LanguageModelError`) from `downcast_ref`, `chain` and `root_cause`.
+fn batch_nodes<T: Chunk>(
+    stream: IndexingStream<T>,
+    batch_size: usize,
+) -> impl Stream<Item = Result<Vec<Node<T>>>> + Send {
+    stream.try_chunks(batch_size).flat_map(|batch| {
+        let (nodes, error) = match batch {
+            Ok(nodes) => (nodes, None),
+            Err(TryChunksError(nodes, error)) => (nodes, Some(error)),
+        };
+        let nodes = (!nodes.is_empty()).then_some(Ok(nodes));
+
+        stream::iter(nodes.into_iter().chain(error.map(Err)))
+    })
 }
 
 macro_rules! trace_span {
@@ -468,10 +482,8 @@ impl<T: Chunk> Pipeline<T> {
 
         let transformer = Arc::new(transformer);
         let failed_ids = self.failed_ids.clone();
-        let stream = self
-            .stream
-            .try_chunks(transformer.batch_size().unwrap_or(self.batch_size))
-            .map_err(upstream_error)
+        let batch_size = transformer.batch_size().unwrap_or(self.batch_size);
+        let stream = batch_nodes(self.stream, batch_size)
             .map_ok(move |nodes| {
                 let transformer = Arc::clone(&transformer);
                 let failed_ids = failed_ids.clone();
@@ -645,10 +657,8 @@ impl<T: Chunk> Pipeline<T> {
 
         // add storage to the stream instead of doing it at the end
         let failed_ids = self.failed_ids.clone();
-        let stream = if storage.batch_size().is_some() {
-            self.stream
-                .try_chunks(storage.batch_size().unwrap())
-                .map_err(upstream_error)
+        let stream = if let Some(batch_size) = storage.batch_size() {
+            batch_nodes(self.stream, batch_size)
                 .map_ok(move |nodes| {
                     let storage = Arc::clone(&storage);
                     let failed_ids = failed_ids.clone();
@@ -1922,6 +1932,75 @@ mod tests {
 
         // The left node and the one successful right child were stored
         assert_eq!(storage.get_all().await.len(), 2);
+    }
+
+    /// Fails on the node `bad` and passes every other node on.
+    fn fail_on_bad(node: TextNode) -> Result<TextNode> {
+        if node.chunk == "bad" {
+            anyhow::bail!("could not transform node");
+        }
+        Ok(node)
+    }
+
+    async fn stored_chunks(storage: &MemoryStorage) -> Vec<String> {
+        let mut chunks: Vec<String> = storage
+            .get_all_values()
+            .await
+            .into_iter()
+            .map(|node| node.chunk)
+            .collect();
+        chunks.sort();
+        chunks
+    }
+
+    #[tokio::test]
+    async fn test_batch_transform_keeps_nodes_collected_before_an_error() {
+        let storage = MemoryStorage::default();
+        let nodes = ["a", "b", "bad", "c"].map(|chunk| Ok(TextNode::new(chunk)));
+
+        let stats = Pipeline::from_stream(IndexingStream::iter(nodes))
+            .with_concurrency(1)
+            .then(fail_on_bad)
+            .then_in_batch(|nodes: Vec<TextNode>| IndexingStream::from_nodes(nodes))
+            .filter_errors()
+            .then_store_with(storage.clone())
+            .run()
+            .await
+            .unwrap();
+
+        assert_eq!(stored_chunks(&storage).await, ["a", "b", "c"]);
+        assert_eq!(stats.nodes_stored, 3);
+    }
+
+    #[tokio::test]
+    async fn test_batch_store_keeps_nodes_collected_before_an_error() {
+        let stored = Arc::new(StdMutex::new(Vec::new()));
+        let mut storage = MockPersist::new();
+        storage.expect_setup().returning(|| Ok(()));
+        storage.expect_batch_size().returning(|| Some(10));
+        storage.expect_name().returning(|| "storage");
+        storage.expect_batch_store().returning({
+            let stored = Arc::clone(&stored);
+            move |nodes| {
+                stored
+                    .lock()
+                    .unwrap()
+                    .extend(nodes.iter().map(|node| node.chunk.clone()));
+                IndexingStream::from_nodes(nodes)
+            }
+        });
+        let nodes = ["a", "b", "bad", "c"].map(|chunk| Ok(TextNode::new(chunk)));
+
+        Pipeline::from_stream(IndexingStream::iter(nodes))
+            .with_concurrency(1)
+            .then(fail_on_bad)
+            .then_store_with(storage)
+            .filter_errors()
+            .run()
+            .await
+            .unwrap();
+
+        assert_eq!(*stored.lock().unwrap(), ["a", "b", "c"]);
     }
 
     mod language_model_errors {
