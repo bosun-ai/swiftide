@@ -49,6 +49,15 @@ jobs:
         run: |
           cargo bench --locked -p indexing-benchmarks --bench indexing -- --warm-up-time 1 --measurement-time 2 --sample-size 20
           cargo run --locked --release -p indexing-benchmarks --bin indexing-heap > target/heap.json
+      - name: Measure streaming memory
+        run: |
+          cargo build --locked --release -p indexing-benchmarks --bin indexing-soak
+          mkdir -p target/soak
+          for mode in pipeline errors cache; do
+            for count in 1024 10240; do
+              target/release/indexing-soak "$mode" "$count" > "target/soak/$mode-$count.csv"
+            done
+          done
       - name: Compare with published timings and reviewed heap budgets
         id: report
         shell: bash
@@ -74,6 +83,7 @@ jobs:
             fi
           fi
           python3 benchmarks/indexing/compare.py "${history[@]}" "${base[@]}" | tee target/report.md >> "$GITHUB_STEP_SUMMARY"
+          python3 benchmarks/indexing/soak.py | tee -a target/report.md >> "$GITHUB_STEP_SUMMARY"
           {
             echo "summary<<END_REPORT"
             cat target/report.md
@@ -87,6 +97,7 @@ jobs:
           path: |
             target/indexing.json
             target/heap.json
+            target/soak
             target/report.md
             target/revision.txt
             target/criterion

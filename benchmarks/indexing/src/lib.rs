@@ -2,7 +2,7 @@
 mod pipelines;
 mod transformers;
 
-pub use pipelines::Flow;
+pub use pipelines::{Cache, Flow};
 use std::hint::black_box;
 pub use transformers::Stage;
 
@@ -87,7 +87,7 @@ pub const CASES: &[(&str, Case)] = &[
 ];
 
 #[derive(Debug, Clone)]
-struct Model;
+pub struct Model;
 
 #[async_trait]
 impl EmbeddingModel for Model {
@@ -100,7 +100,7 @@ impl EmbeddingModel for Model {
 }
 
 #[derive(Debug, Clone)]
-struct Sink(Option<usize>);
+pub struct Sink(pub Option<usize>);
 
 #[async_trait]
 impl Persist for Sink {
@@ -126,7 +126,7 @@ pub struct Fixture {
     directory: Option<TempDir>,
 }
 
-fn document(kib: usize) -> String {
+pub fn document(kib: usize) -> String {
     let mut section = String::from("## Indexing café\n\n");
     section.push_str(&"A paragraph about streaming documents. ".repeat(25));
     section.push_str(&"x".repeat(1022 - section.len()));

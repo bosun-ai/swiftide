@@ -13,7 +13,7 @@ use tokio::{
 use tracing::Instrument;
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     pin::Pin,
     sync::{Arc, Mutex as StdMutex},
     time::Duration,
@@ -195,6 +195,26 @@ impl PassedCacheIds {
             .insert((cache_key, id));
     }
 
+    /// Reuse the registry after draining the stream. A sibling may still need a
+    /// shared registry, so only take ownership when this pipeline owns it alone.
+    fn finish(mut root: Arc<Self>) -> HashSet<(usize, Uuid)> {
+        if let Some(registry) = Arc::get_mut(&mut root)
+            && registry
+                .linked
+                .get_mut()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_empty()
+        {
+            return std::mem::take(
+                registry
+                    .own
+                    .get_mut()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            );
+        }
+        Self::collect(&root)
+    }
+
     /// All `(cache registration, source id)` pairs recorded in this registry
     /// or in any registry linked into it by [`Pipeline::merge`].
     fn collect(root: &Arc<PassedCacheIds>) -> HashSet<(usize, Uuid)> {
@@ -300,7 +320,9 @@ impl<T: Chunk> Pipeline<T> {
     ///
     /// # Arguments
     ///
-    /// * `concurrency` - The desired level of concurrency.
+    /// * `concurrency` - The desired level of concurrency. For stages returning streams, the same
+    ///   limit applies separately to active output streams. Each must be able to make progress
+    ///   without waiting for later inputs.
     ///
     /// # Returns
     ///
@@ -340,6 +362,9 @@ impl<T: Chunk> Pipeline<T> {
     ///
     /// Nodes are only marked in the cache once they have made it through the whole pipeline, so
     /// a node that fails partway is retried on the next run instead of being skipped.
+    /// This retains IDs for distinct sources until the run finishes. For continuous ingestion,
+    /// run finite groups of sources separately if each group can commit independently. Keep
+    /// all children of a source in the same group.
     ///
     /// # Arguments
     ///
@@ -498,7 +523,7 @@ impl<T: Chunk> Pipeline<T> {
                 .map_err(anyhow::Error::from)
             })
             .try_buffer_unordered(concurrency) // First get the streams from each future
-            .try_flatten_unordered(None) // Then flatten the streams into a single stream
+            .try_flatten_unordered(Some(concurrency)) // Then flatten the streams into a single stream
             .boxed();
 
         pipeline_with_new_stream!(self, stream)
@@ -546,7 +571,7 @@ impl<T: Chunk> Pipeline<T> {
             })
             .err_into::<anyhow::Error>()
             .try_buffer_unordered(concurrency)
-            .try_flatten_unordered(None);
+            .try_flatten_unordered(Some(concurrency));
 
         pipeline_with_new_stream!(self, stream.boxed())
     }
@@ -597,7 +622,7 @@ impl<T: Chunk> Pipeline<T> {
             })
             .err_into::<anyhow::Error>()
             .try_buffer_unordered(concurrency)
-            .try_flatten_unordered(None);
+            .try_flatten_unordered(Some(concurrency));
 
         pipeline_with_new_stream!(self, stream.boxed())
     }
@@ -672,7 +697,7 @@ impl<T: Chunk> Pipeline<T> {
                     .map_err(anyhow::Error::from)
                 })
                 .try_buffer_unordered(self.concurrency)
-                .try_flatten_unordered(None)
+                .try_flatten_unordered(Some(self.concurrency))
                 .boxed()
         } else {
             self.stream
@@ -1054,34 +1079,23 @@ impl<T: Chunk> Pipeline<T> {
             // actually passed. Marking every cache combined by `merge` would
             // let one branch skip a node another branch processed when the
             // `split_by` predicate changes between runs.
-            let passed = PassedCacheIds::collect(&self.passed_cache_ids);
-
-            let to_mark: Vec<(DynNodeCacheSet, Uuid)> = completed_ids
+            drop(self.stream);
+            let passed = PassedCacheIds::finish(self.passed_cache_ids);
+            let caches: HashMap<_, _> = self
+                .node_caches
                 .into_iter()
-                .filter(|id| !FailedIds::contains(id, &self.failed_ids))
-                .flat_map(|id| {
-                    let passed = &passed;
-                    self.node_caches
-                        .iter()
-                        .cloned()
-                        .filter_map(move |mark_cached| {
-                            let cache_key = Arc::as_ptr(&mark_cached).cast::<()>() as usize;
-                            passed
-                                .contains(&(cache_key, id))
-                                .then_some((mark_cached, id))
-                        })
-                })
+                .map(|cache| (Arc::as_ptr(&cache).cast::<()>() as usize, cache))
                 .collect();
 
-            // Bound the marking work to the pipeline's concurrency so a large
-            // corpus does not issue one serial round-trip per source id.
-            let mark_futures: Vec<Pin<Box<dyn Future<Output = ()> + Send>>> = to_mark
-                .into_iter()
-                .map(|(mark_cached, id)| mark_cached(id))
-                .collect();
-            futures_util::stream::iter(mark_futures)
+            // Construct a write only when a concurrency slot is available.
+            let writes = passed.into_iter().filter_map(move |(key, id)| {
+                let cache = caches.get(&key)?;
+                (completed_ids.contains(&id) && !FailedIds::contains(&id, &self.failed_ids))
+                    .then(|| cache(id))
+            });
+            futures_util::stream::iter(writes)
                 .buffer_unordered(self.concurrency)
-                .collect::<Vec<()>>()
+                .for_each(|()| std::future::ready(()))
                 .await;
         }
 
@@ -1125,6 +1139,49 @@ mod tests {
         fn assert_send<T: Send>(_: T) {}
 
         assert_send(Pipeline::<String>::default().run());
+    }
+
+    #[tokio::test]
+    async fn slow_consumers_limit_how_far_chunking_reads_ahead() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        for concurrency in [1, 4] {
+            let read = Arc::new(AtomicUsize::default());
+            let produced = read.clone();
+            let input = IndexingStream::iter((0..256).map(move |_| {
+                produced.fetch_add(1, Ordering::Relaxed);
+                Ok(TextNode::default())
+            }));
+            let mut chunks = Pipeline::from_stream(input)
+                .with_concurrency(concurrency)
+                .then_chunk(|node: TextNode| {
+                    IndexingStream::iter(node.into_chunks((0..16).map(|i| i.to_string())).map(Ok))
+                })
+                .stream;
+            let drain = async {
+                let mut consumed = 0;
+                while chunks.try_next().await.unwrap().is_some() {
+                    consumed += 1;
+                    // At most one group of active streams plus one group of tasks.
+                    assert!(read.load(Ordering::Relaxed) * 16 - consumed <= 2 * concurrency * 16);
+                    tokio::task::yield_now().await;
+                }
+                assert_eq!(consumed, 256 * 16);
+            };
+            tokio::time::timeout(Duration::from_secs(10), drain)
+                .await
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn finishing_one_branch_preserves_cache_passes_for_its_sibling() {
+        let passes = Arc::new(PassedCacheIds::default());
+        let id = Uuid::new_v4();
+        passes.record(1, id);
+        let expected = HashSet::from([(1, id)]);
+        assert_eq!(PassedCacheIds::finish(passes.clone()), expected);
+        assert_eq!(PassedCacheIds::finish(passes), expected);
     }
 
     /// Tests a simple run of the indexing pipeline.
