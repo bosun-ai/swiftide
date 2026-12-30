@@ -102,7 +102,7 @@ impl<H: Service<RoleClient>> Clone for AgentTool<H> {
             client: self.client.clone(),
             spec: self.spec.clone(),
             action: self.action.clone(),
-            invocation: self.invocation.clone(),
+            invocation: Invocation::new(self.invocation.identity.clone()),
         }
     }
 }
@@ -200,15 +200,12 @@ impl<H: Service<RoleClient>> ToolBox for McpClient<H> {
                 Action::Read => "resources/read",
             };
             tools.push(Box::new(AgentTool {
-                invocation: Invocation {
-                    identity: Arc::new(Identity {
-                        server: prefix.to_string(),
-                        tool,
-                        method,
-                        metadata,
-                    }),
-                    response: None,
-                },
+                invocation: Invocation::new(Arc::new(Identity {
+                    server: prefix.to_string(),
+                    tool,
+                    method,
+                    metadata,
+                })),
                 client: self.clone(),
                 spec,
                 action,
@@ -272,8 +269,8 @@ impl<H: Service<RoleClient>> Tool for AgentTool<H> {
     fn name(&self) -> Cow<'_, str> {
         self.spec.name.as_str().into()
     }
-    fn invocation_state(&mut self) -> Option<&mut (dyn std::any::Any + Send + Sync)> {
-        Some(&mut self.invocation)
+    fn invocation_state(&self) -> Option<&(dyn std::any::Any + Send + Sync)> {
+        Some(&self.invocation)
     }
     fn tool_spec(&self) -> ToolSpec {
         self.spec.clone()

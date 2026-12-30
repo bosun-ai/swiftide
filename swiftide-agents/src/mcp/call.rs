@@ -67,19 +67,43 @@ pub(crate) struct Identity {
 #[derive(Clone)]
 pub(crate) struct Invocation {
     pub identity: Arc<Identity>,
-    pub response: Option<Arc<OnceLock<JsonObject>>>,
+    dispatch: OnceLock<Arc<Dispatch>>,
+}
+
+struct Dispatch {
+    approved: bool,
+    response: OnceLock<JsonObject>,
 }
 
 impl Invocation {
-    pub fn prepare(tool: &mut (dyn Tool + 'static)) -> Option<Self> {
-        let state = tool.invocation_state()?.downcast_mut::<Self>()?;
-        state.response = Some(Arc::default());
-        Some(state.clone())
+    pub fn new(identity: Arc<Identity>) -> Self {
+        Self {
+            identity,
+            dispatch: OnceLock::new(),
+        }
+    }
+
+    pub fn from_tool(tool: &dyn Tool) -> Option<&Self> {
+        tool.invocation_state()?.downcast_ref::<Self>()
+    }
+
+    pub fn prepare(&self, feedback: Option<&ToolFeedback>) -> Self {
+        self.dispatch.get_or_init(|| {
+            Arc::new(Dispatch {
+                approved: matches!(feedback, Some(ToolFeedback::Approved { .. })),
+                response: OnceLock::new(),
+            })
+        });
+        self.clone()
+    }
+
+    pub fn approved(&self) -> Option<bool> {
+        self.dispatch.get().map(|dispatch| dispatch.approved)
     }
 
     pub fn record(&self, metadata: Option<JsonObject>) {
-        if let (Some(slot), Some(metadata)) = (&self.response, metadata) {
-            let _ = slot.set(metadata);
+        if let (Some(dispatch), Some(metadata)) = (self.dispatch.get(), metadata) {
+            let _ = dispatch.response.set(metadata);
         }
     }
 
@@ -103,7 +127,7 @@ impl Invocation {
             server: &self.identity.server,
             tool: &self.identity.tool,
             method: self.identity.method,
-            metadata: self.response.as_ref().and_then(|slot| slot.get()),
+            metadata: self.dispatch.get().and_then(|d| d.response.get()),
             output,
         }
     }

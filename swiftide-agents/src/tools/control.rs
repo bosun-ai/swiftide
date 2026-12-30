@@ -230,11 +230,27 @@ impl ApprovalRequired {
 
 #[async_trait]
 impl Tool for ApprovalRequired {
+    fn invocation_state(&self) -> Option<&(dyn std::any::Any + Send + Sync)> {
+        self.0.invocation_state()
+    }
+
     async fn invoke(
         &self,
         context: &dyn AgentContext,
         tool_call: &ToolCall,
     ) -> Result<ToolOutput, ToolError> {
+        // MCP hooks already read the single-use decision for this dispatch.
+        #[cfg(feature = "mcp")]
+        if let Some(approved) = crate::mcp::Invocation::from_tool(self.0.as_ref())
+            .and_then(crate::mcp::Invocation::approved)
+        {
+            return if approved {
+                self.0.invoke(context, tool_call).await
+            } else {
+                Ok(ToolOutput::FeedbackRequired(None))
+            };
+        }
+
         if let Some(feedback) = context.has_received_feedback(tool_call).await {
             match feedback {
                 ToolFeedback::Approved { .. } => return self.0.invoke(context, tool_call).await,

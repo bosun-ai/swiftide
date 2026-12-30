@@ -108,7 +108,7 @@ pub trait Tool: Send + Sync + DynClone {
 
     /// Optional transport-specific state for this invocation. Called on the
     /// dispatch clone, never on a shared toolbox entry. Wrappers should forward it.
-    fn invocation_state(&mut self) -> Option<&mut (dyn std::any::Any + Send + Sync)> {
+    fn invocation_state(&self) -> Option<&(dyn std::any::Any + Send + Sync)> {
         None
     }
 
@@ -199,7 +199,7 @@ impl Tool for Box<dyn Tool> {
     fn name(&self) -> Cow<'_, str> {
         (**self).name()
     }
-    fn invocation_state(&mut self) -> Option<&mut (dyn std::any::Any + Send + Sync)> {
+    fn invocation_state(&self) -> Option<&(dyn std::any::Any + Send + Sync)> {
         (**self).invocation_state()
     }
 

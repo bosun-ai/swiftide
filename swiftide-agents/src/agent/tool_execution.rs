@@ -22,6 +22,9 @@ use tracing::{Instrument, debug};
 
 #[derive(Default)]
 pub(super) struct ToolExecution {
+    // Reading feedback consumes it. Keep it until the async hooks finish.
+    #[cfg(feature = "mcp")]
+    mcp_feedback: HashMap<ExecutionKey, ToolFeedback>,
     retries: HashMap<u64, usize>,
     tools: HashMap<ExecutionKey, DispatchedTool>,
     stopped: bool,
@@ -113,30 +116,34 @@ impl Agent {
         let context = Arc::clone(&self.context);
         invoke_hooks!(BeforeTool, self, call);
         #[cfg(feature = "mcp")]
-        let (tool, mcp) = {
-            let mut tool = tool;
+        let mcp = {
             let mcp = if self
                 .hooks
                 .iter()
                 .any(|hook| matches!(hook, Hook::OnMcpCall(_)))
             {
-                tool.as_deref_mut()
-                    .and_then(crate::mcp::Invocation::prepare)
+                tool.as_deref().and_then(crate::mcp::Invocation::from_tool)
             } else {
                 None
             };
-            if let Some(invocation) = &mcp {
-                let feedback = context.has_received_feedback(call).await;
+            if let Some(invocation) = mcp {
+                if !execution.mcp_feedback.contains_key(key)
+                    && let Some(feedback) = context.has_received_feedback(call).await
+                {
+                    execution.mcp_feedback.insert(key.clone(), feedback);
+                }
+                let feedback = execution.mcp_feedback.get(key);
                 let mut output = None;
                 if matches!(feedback, Some(ToolFeedback::Refused { .. })) {
                     output = Some(ToolOutput::text("MCP call refused"));
                 } else {
                     invoke_hooks!(
-                        OnMcpCall, self, call, invocation.before(feedback.as_ref(), &mut output);
+                        OnMcpCall, self, call, invocation.before(feedback, &mut output);
                         on_error { output = Some(ToolOutput::fail("MCP call blocked by hook")); }
                         ; until output.is_some()
                     );
                 }
+                let feedback = execution.mcp_feedback.remove(key);
                 if let Some(output) = output {
                     execution.tools.insert(
                         key.clone(),
@@ -151,8 +158,10 @@ impl Agent {
                     );
                     return;
                 }
+                Some(invocation.prepare(feedback.as_ref()))
+            } else {
+                None
             }
-            (tool, mcp)
         };
         execution.dispatch(
             key,
@@ -198,7 +207,9 @@ impl Agent {
         for (call, key) in calls.iter().zip(keys) {
             let result = execution.join(&key).await?;
             #[cfg(feature = "mcp")]
-            if let Some(invocation) = &result.mcp {
+            if let Some(invocation) = &result.mcp
+                && !result.requested_feedback
+            {
                 invoke_hooks!(
                     OnMcpCall from result.next_mcp_hook, *agent, call, invocation.after(&mut result.output);
                     on_error {
@@ -296,6 +307,8 @@ impl ToolResult {
 
 impl ToolExecution {
     fn reset_batch(&mut self) {
+        #[cfg(feature = "mcp")]
+        self.mcp_feedback.clear();
         self.stopped = false;
         self.terminal_error = None;
     }
@@ -344,6 +357,9 @@ impl ToolExecution {
     }
 
     fn reconcile(&mut self, history: &[ChatMessage], pending: &[ToolCall]) {
+        #[cfg(feature = "mcp")]
+        self.mcp_feedback
+            .retain(|key, _| pending.contains(key.0.as_ref()));
         if self.tools.is_empty() {
             return;
         }
