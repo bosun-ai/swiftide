@@ -31,6 +31,13 @@ class PerformanceReport(unittest.TestCase):
                 self.assertFalse(compare(100 + limit, 100, limit)[1])
                 self.assertTrue(compare(101 + limit, 100, limit)[1])
 
+    def test_allocation_free_workloads_can_be_measured_and_budgeted(self):
+        self.assertEqual(compare(0, 32, 2, heap=True), ("-100.0%", False))
+        self.assertFalse(compare(0, 0, 2, heap=True)[1])
+        self.assertTrue(compare(1, 0, 2, heap=True)[1])
+        with self.assertRaises(ValueError):
+            compare(-1, 0, 2, heap=True)
+
     def test_invalid_results_are_errors_even_without_history(self):
         for value in (0, -1, None, float("nan"), float("inf")):
             with self.assertRaises(ValueError):
@@ -55,17 +62,33 @@ class ReportIntegration(unittest.TestCase):
             output = root / "indexing.json"
             command = [sys.executable, folder / "compare.py", "--heap", heap,
                        "--criterion", root, "--output", output]
-            subprocess.run(command, check=True, capture_output=True)
+            initial = subprocess.run(command, check=True, text=True, capture_output=True)
+            self.assertIn("Timing comparison pending", initial.stdout)
+            self.assertIn("`load_many` | Allocations", initial.stdout)
+            self.assertIn("🔴 **+100.0%**", initial.stdout)
             rows = json.loads(output.read_text())
             self.assertEqual(len(rows), len(budgets) * 4 + 1)
             for row in rows:
                 if row["name"] == "text_large/time":
                     row["value"] = 50
+            base = root / "base.json"
+            base.write_text(json.dumps([
+                dict(name="text_large/time", value=400, extra=rows[0]["extra"]),
+                dict(name="index_docs/time", value=500, extra="different machine"),
+            ]))
+            command.extend(["--base", base])
+            fallback = subprocess.run(command, check=True, text=True, capture_output=True)
+            summary = fallback.stdout.split("<details>")[0]
+            self.assertIn("one compatible PR base run", summary)
+            self.assertIn("`text_large` | Median time | 0.40 µs | 0.10 µs | 🟢 **-75.0%**", summary)
+            self.assertNotIn("index_docs", summary)
             data = {"entries": {GROUP: [{"benches": rows}] * 5}}
             pages = root / "data.js"
             pages.write_text("window.BENCHMARK_DATA = " + json.dumps(data))
             command.extend(["--history", pages])
             advisory = subprocess.run(command, check=True, text=True, capture_output=True)
+            self.assertIn("five compatible master runs", advisory.stdout)
+            self.assertNotIn("-75.0%", advisory.stdout)
             self.assertEqual(advisory.stdout.count("+100.0% ⚠"), 2)
             enforced = subprocess.run(command + ["--enforce"], text=True, capture_output=True)
             self.assertEqual(enforced.returncode, 1)
