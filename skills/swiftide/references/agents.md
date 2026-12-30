@@ -435,9 +435,9 @@ match reviewer.review(&proposal)? {
 A minimal version is in `examples/agents_with_human_in_the_loop.rs`. Custom approval flows can
 return `ToolOutput::FeedbackRequired(..)` from a tool directly.
 
-## MCP toolboxes
+## MCP clients
 
-Feature `mcp`, plus `rmcp` with `client` and `transport-child-process`.
+Import `swiftide::agents::mcp::McpClient` and `swiftide::traits::ToolBox`. Use `swiftide::agents::mcp::rmcp` for SDK types and transports. Enable `mcp` for stdio or `mcp-http` for Streamable HTTP with TLS.
 `examples/release-notes-agent/src/mcp.rs`:
 
 ```rust
@@ -450,49 +450,22 @@ let (transport, _stderr) = TokioChildProcess::builder(server)
     .spawn()
     .context("could not run `npx`; is Node.js installed?")?;
 
-let mut toolbox = timeout(
+let toolbox = timeout(
     Duration::from_mins(1),
-    McpToolbox::try_from_transport(transport),
+    McpClient::connect(transport),
 )
 .await
 .context("the GitHub MCP server did not start within a minute")?
 .context("the GitHub MCP server failed to start")?;
-toolbox.with_whitelist(GITHUB_TOOLS);
-// Swiftide names MCP tools `<server>:<tool>`; OpenAI rejects ':', see `OpenAiToolNames` below.
-let toolbox = OpenAiToolNames(toolbox);
+let toolbox = toolbox.allow(GITHUB_TOOLS);
 
 // Fail early, rather than mid-run, if the server does not offer the tools we expect.
 let available = toolbox.available_tools().await?;
 ```
 
-The renaming wrapper is a `ToolBox` around the `McpToolbox`:
+Use `toolbox.list_prompts().await?` and `toolbox.list_resources().await?` for application-selected context. Enable `toolbox.with_resource_tools()` only when the agent may read resources independently. Tool filters do not constrain direct calls or resource reads. See `swiftide-agents/examples/mcp_context.rs` for a runnable example without a model.
 
-```rust
-#[async_trait]
-impl<T: ToolBox + Clone> ToolBox for OpenAiToolNames<T> {
-    async fn available_tools(&self) -> Result<Vec<Box<dyn Tool>>> {
-        let tools = self.0.available_tools().await?;
-        Ok(tools
-            .into_iter()
-            .map(|tool| Box::new(RenamedTool::new(tool)) as Box<dyn Tool>)
-            .collect())
-    }
-
-    fn name(&self) -> Cow<'_, str> {
-        self.0.name()
-    }
-}
-```
-
-Alternative from an already running `rmcp` service (`examples/agents_mcp_tools.rs`):
-
-```rust
-let everything_toolbox = McpToolbox::from_running_service(running_service)
-    .with_whitelist(["add"])
-    .to_owned();
-```
-
-Register with `builder.add_toolbox(toolbox)`. Tools are listed when the agent first starts.
+Register with `builder.add_toolbox(toolbox)`. Tools are listed on each agent start.
 
 ## Resuming from stored history
 
