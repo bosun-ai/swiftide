@@ -1,11 +1,13 @@
+import io
 import json
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 
-from compare import GROUP, LIMITS, compare, history
+from compare import GROUP, LIMITS, compare, highlights, history
 
 
 class PerformanceReport(unittest.TestCase):
@@ -37,6 +39,19 @@ class PerformanceReport(unittest.TestCase):
         self.assertTrue(compare(1, 0, 2, heap=True)[1])
         with self.assertRaises(ValueError):
             compare(-1, 0, 2, heap=True)
+
+    def test_widespread_slowdowns_do_not_hide_heap_savings(self):
+        warnings = [(True, -i, f"warning-{i}") for i in range(30)]
+        savings = [(True, -i, f"saving-{i}") for i in range(8)]
+        savings.append((False, -1, "pipeline"))
+        with redirect_stdout(io.StringIO()) as output:
+            highlights(warnings, savings, "Timing vs base")
+        summary = output.getvalue()
+        self.assertEqual(summary.count("warning-"), 4)
+        self.assertEqual(summary.count("saving-"), 3)
+        self.assertIn("pipeline", summary)
+        self.assertIn("**30**", summary)
+        self.assertIn("**9**", summary)
 
     def test_invalid_results_are_errors_even_without_history(self):
         for value in (0, -1, None, float("nan"), float("inf")):
