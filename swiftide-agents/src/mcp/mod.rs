@@ -1,11 +1,65 @@
-//! Connect to an MCP server and use its tools with an agent.
+//! Use the Model Context Protocol (MCP) to call tools and load context from a server.
 //!
-//! Enable the appropriate transport feature on `rmcp` and configure credentials on the
-//! transport. Pass a clone to `AgentBuilder::add_toolbox` to keep using the same connection
-//! for prompts and resources. Filters affect only agent access to server tools.
-//! Use [`McpClient::service`] for subscriptions, completions, instructions and extensions.
-//! Supply a custom [`rmcp::ClientHandler`] via [`McpClient::connect_with_handler`] for
-//! progress notifications and interactive input. Advertise only capabilities you handle.
+//! Enable the `mcp` feature and import `swiftide::agents::mcp::McpClient` or
+//! `swiftide_agents::mcp::McpClient`. Choose a transport on the matching `rmcp` dependency.
+//! For example, use `transport-child-process` for stdio or
+//! `transport-streamable-http-client-reqwest` and `reqwest` for HTTPS.
+//!
+//! # Share a connection with an agent
+//!
+//! This example starts a local server with Node.js 24+ and npm. Only run trusted commands.
+//! A child process inherits the environment unless you configure it otherwise.
+//!
+//! ```no_run
+//! use rmcp::transport::TokioChildProcess;
+//! use swiftide_agents::{Agent, mcp::McpClient};
+//! use swiftide_core::chat_completion::ChatCompletion;
+//! use tokio::process::Command;
+//!
+//! # async fn example(llm: &(impl ChatCompletion + Clone + 'static)) -> anyhow::Result<()> {
+//! let mut command = Command::new("npx");
+//! command.env_remove("OPENAI_API_KEY").args(["-y", "@modelcontextprotocol/server-everything@2.5.1"]);
+//! let client = McpClient::connect(TokioChildProcess::new(command)?).await?;
+//! let mut agent = Agent::builder()
+//!     .llm(llm)
+//!     .add_toolbox(client.clone().with_name("demo").allow(["get-sum"]))
+//!     .build()?;
+//! agent.query("Use demo_get-sum to add 7 and 6.").await?;
+//! let prompts = client.list_prompts().await?;
+//! # Ok(()) }
+//! ```
+//!
+//! # Choose what the agent can access
+//!
+//! By default the agent sees all server tools. [`McpClient::allow`] and [`McpClient::deny`]
+//! filter original server names. The agent sees `server_tool` names limited to 64 ASCII
+//! characters. Unsupported characters become underscores. Discovery fails if two names
+//! collide within the same client. Use [`McpClient::with_name`] to distinguish servers.
+//!
+//! Prompts and resources stay under application control. Use [`McpClient::get_prompt`]
+//! for a user-selected prompt or [`McpClient::read_resource`] to load context. Only enable
+//! [`McpClient::with_resource_tools`] when the agent may browse and read server resources.
+//! Tool filters do not restrict direct client requests or resource access.
+//!
+//! # Streamable HTTP
+//!
+//! Configure authentication on the transport. Pass a raw bearer token from your environment.
+//!
+//! ```no_run
+//! use rmcp::transport::{
+//!     StreamableHttpClientTransport, streamable_http_client::StreamableHttpClientTransportConfig,
+//! };
+//! use swiftide_agents::mcp::McpClient;
+//!
+//! # async fn example() -> anyhow::Result<()> {
+//! let config = StreamableHttpClientTransportConfig::with_uri(std::env::var("MCP_URL")?)
+//!     .auth_header(std::env::var("MCP_TOKEN")?);
+//! let client = McpClient::connect(StreamableHttpClientTransport::from_config(config)).await?;
+//! for resource in client.list_resources().await? {
+//!     println!("{}", resource.uri);
+//! }
+//! # Ok(()) }
+//! ```
 #[cfg(test)]
 mod interop;
 mod prompts;
@@ -25,7 +79,16 @@ use rmcp::{
 };
 use std::{sync::Arc, time::Duration};
 
-/// A shared MCP connection. Clones may expose different tools to different agents.
+/// A shared MCP connection that implements [`swiftide_core::ToolBox`].
+///
+/// Cloning shares the running service. Changing a clone's name, filters, timeout or
+/// resource access leaves the other clones' settings unchanged. [`Self::cancel`] stops
+/// the shared service for every clone, including tools already registered with an agent.
+///
+/// When a server schema cannot be represented as strict function parameters, the agent
+/// supplies a JSON string in the `arguments` field. Direct calls always use the original
+/// schema. Agent results combine text and structured JSON with resource links and embedded
+/// text. Binary content is described by type. Use [`Self::call_tool`] for the original data.
 pub struct McpClient<H: Service<RoleClient> = ClientConfig> {
     service: Arc<RunningService<RoleClient, H>>,
     options: Arc<Options>,
@@ -55,7 +118,10 @@ impl<H: Service<RoleClient>> Clone for McpClient<H> {
 }
 
 impl McpClient {
-    /// Connect with Swiftide's default client identity.
+    /// Connect with Swiftide's default identity and no optional client capabilities.
+    ///
+    /// Try discovery with MCP `2026-07-28` and fall back to the `2025-11-25` handshake
+    /// for legacy servers. Wrap this future in [`tokio::time::timeout`] to limit startup.
     ///
     /// # Errors
     /// Returns transport and negotiation failures.
@@ -72,7 +138,10 @@ impl McpClient {
         .await
     }
 
-    /// Discover a modern server or fall back to the legacy handshake.
+    /// Connect with a custom [`rmcp::ClientHandler`] using the same lifecycle as [`Self::connect`].
+    ///
+    /// Use the handler for progress notifications or interactive input. Advertise only
+    /// capabilities the application implements.
     ///
     /// # Errors
     /// Returns transport and negotiation failures.
@@ -98,7 +167,8 @@ impl McpClient {
 }
 
 impl<H: Service<RoleClient>> McpClient<H> {
-    /// Use a service with an existing connection and lifecycle.
+    /// Take ownership of an already connected SDK service without negotiating again.
+    /// Use this when the caller needs to select the SDK lifecycle or client configuration.
     pub fn from_running_service(service: RunningService<RoleClient, H>) -> Self {
         Self {
             service: Arc::new(service),
@@ -106,19 +176,22 @@ impl<H: Service<RoleClient>> McpClient<H> {
         }
     }
 
-    /// Access the SDK directly, outside the agent's filters and request timeout.
+    /// Borrow the running SDK service for subscriptions, completions or server instructions.
+    /// Requests through this reference bypass Swiftide filters and timeouts.
     pub fn service(&self) -> &RunningService<RoleClient, H> {
         &self.service
     }
 
-    /// Override the server name used to prefix agent tools.
+    /// Override the prefix for agent tools. An empty or whitespace-only name uses the
+    /// name reported by the server, falling back to `mcp` if the server has no name.
     #[must_use]
     pub fn with_name(mut self, name: impl Into<String>) -> Self {
         Arc::make_mut(&mut self.options).name = Some(name.into());
         self
     }
 
-    /// Limit each Swiftide operation, including all pages or input rounds. Default is no timeout.
+    /// Limit each Swiftide request, including all pages or input rounds, to this duration.
+    /// Defaults to no timeout. A timeout does not close the client or undo server side effects.
     #[must_use]
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         Arc::make_mut(&mut self.options).timeout = Some(timeout);
@@ -126,6 +199,7 @@ impl<H: Service<RoleClient>> McpClient<H> {
     }
 
     /// Signal shutdown for all clones, including in-flight requests.
+    /// This is safe to repeat and returns without waiting for transport cleanup.
     pub fn cancel(&self) {
         self.service.cancellation_token().cancel();
     }

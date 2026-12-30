@@ -435,9 +435,9 @@ match reviewer.review(&proposal)? {
 A minimal version is in `examples/agents_with_human_in_the_loop.rs`. Custom approval flows can
 return `ToolOutput::FeedbackRequired(..)` from a tool directly.
 
-## MCP toolboxes
+## MCP clients
 
-Feature `mcp`, plus `rmcp` with `client` and `transport-child-process`.
+Import `swiftide::agents::mcp::McpClient` and `swiftide::traits::ToolBox`. Enable `mcp` and use `rmcp` 3.12 with `client` and `transport-child-process` for stdio.
 `examples/release-notes-agent/src/mcp.rs`:
 
 ```rust
@@ -463,7 +463,7 @@ let toolbox = toolbox.allow(GITHUB_TOOLS);
 let available = toolbox.available_tools().await?;
 ```
 
-Use `client.list_prompts().await?` and `client.list_resources().await?` for application-selected context. Enable `client.with_resource_tools()` only when the agent may read resources independently.
+Use `toolbox.list_prompts().await?` and `toolbox.list_resources().await?` for application-selected context. Enable `toolbox.with_resource_tools()` only when the agent may read resources independently. Tool filters do not constrain direct calls or resource reads. See `swiftide-agents/examples/mcp_context.rs` for a runnable example without a model.
 
 Register with `builder.add_toolbox(toolbox)`. Tools are listed on each agent start.
 

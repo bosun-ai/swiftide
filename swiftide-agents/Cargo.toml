@@ -70,3 +70,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 mcp = ["dep:rmcp", "dep:url"]
 json-schema = ["swiftide-core/json-schema"]
 langfuse = []
+
+[[example]]
+name = "mcp_context"
+required-features = ["mcp"]

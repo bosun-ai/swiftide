@@ -172,7 +172,7 @@ Agent capabilities include:
 - local or custom `ToolExecutor` implementations for command/file access
 - human-in-the-loop approval via `ApprovalRequired` and feedback-aware contexts
 - structured stop and failure payloads with custom JSON schemas
-- MCP toolboxes that load tools at runtime
+- MCP tools, prompts and resources through a shared client
 - streaming responses and reasoning-item handling for providers that support them
 
 Start with [`examples/hello_agents.rs`](https://github.com/bosun-ai/swiftide/blob/master/examples/hello_agents.rs),
@@ -203,15 +203,60 @@ above the 100,000-character budget. Partial pages explain how to continue.
 Contrib features are off by default. See the [crate guide](swiftide-agents-contrib/README.md)
 for examples, defaults, and the features to use when depending on the contrib crate directly.
 
-### Search an external document library over MCP
+### Use Model Context Protocol (MCP) servers
+
+Enable Swiftide's `mcp` feature and import `swiftide::agents::mcp::McpClient`.
+Add `rmcp` 3.12 with the `client` feature and the transport your application uses.
+For local servers over stdio, enable `transport-child-process`.
+
+Try the [context example](https://github.com/bosun-ai/swiftide/blob/master/swiftide-agents/examples/mcp_context.rs) from the workspace
+root with Node.js 24+ and npm installed. It starts the Everything server with `npx`,
+calls `get-sum`, reads a resource by URI and resolves a prompt with arguments.
+It needs no model credentials.
+
+```sh
+cargo run -p swiftide-agents --features mcp --example mcp_context
+```
+
+To see an agent select a tool, set `OPENAI_API_KEY` and run the
+[agent example](https://github.com/bosun-ai/swiftide/blob/master/examples/agents_mcp_tools.rs). This makes a paid model request.
+
+```sh
+cargo run -p swiftide-examples --example agents-mcp
+```
+
+`McpClient` implements `ToolBox` directly. Pass a filtered clone to the agent to
+keep using the same connection in your application.
+
+```rust
+let client = McpClient::connect(transport).await?;
+let agent = Agent::builder()
+    .llm(&llm)
+    .add_toolbox(client.clone().with_name("demo").allow(["get-sum"]))
+    .build()?;
+let prompts = client.list_prompts().await?;
+```
+
+| Who chooses | Operation |
+| --- | --- |
+| Model | Call server tools exposed through `add_toolbox`. By default all server tools are visible. |
+| Application | Discover resources and templates with `list_resources` and `list_resource_templates`. Read a concrete URI with `read_resource`. |
+| User | Select a prompt from `list_prompts`. Resolve it with `get_prompt` and review the messages before adding them to the conversation. |
+
+Enable `with_resource_tools()` only if the model may list and read resources itself.
+The `allow` and `deny` filters apply only to server tools exposed to the agent.
+Direct calls retain all content blocks and structured data, including binary attachments.
+See the [client API](https://docs.rs/swiftide-agents/latest/swiftide_agents/mcp/struct.McpClient.html)
+for custom handlers, timeouts, error handling and shutdown.
+
+#### Search a remote document library over Streamable HTTP
 
 Use a remote toolbox to give an agent access to an indexed runbook collection in
 [Loom](https://github.com/ClickHouse/loom). Set `LOOM_MCP_URL` to the deployment's
 `/mcp?toolset=assistant` URL so it lists `loom_knowledge_search`. Set `LOOM_TOKEN`
 to a viewer token for the document namespace and use HTTPS for a remote deployment.
 
-Enable Swiftide's `mcp` feature. Add `rmcp` as a direct dependency with
-`client`, `reqwest`, and `transport-streamable-http-client-reqwest`. Use the `rmcp` version in [Cargo.toml](Cargo.toml).
+Enable `reqwest` and `transport-streamable-http-client-reqwest` on `rmcp` alongside `client`.
 
 ```rust
 use std::env;
@@ -231,19 +276,23 @@ async fn loom_toolbox() -> anyhow::Result<McpClient> {
 ```
 
 Call `.add_toolbox(loom_toolbox().await?)` on the agent builder in the
-[MCP example](examples/agents_mcp_tools.rs). The allowlist exposes only document
+[MCP example](https://github.com/bosun-ai/swiftide/blob/master/examples/agents_mcp_tools.rs). The allowlist exposes only document
 search to the agent. The viewer token supplies the underlying read permissions.
 
-`McpClient` implements `ToolBox` directly. Clone it before passing it to the agent to
-share the connection with your application. Call `list_prompts()` and `get_prompt(name, args)`
-for user-selected prompts, or `list_resources()` and `read_resource(uri)` for context.
-Use `with_resource_tools()` only if the agent may list and read resources itself.
-The `allow` and `deny` filters apply only to server tools exposed to the agent.
+#### Migrate existing MCP agents
 
-When migrating from `McpToolbox`, replace `try_from_transport` with `McpClient::connect`.
-The consuming methods `allow` and `deny` take original server names. Agent tools now use
-`server_tool` names with unsupported characters replaced by underscores and a 64-character
-limit. Use `with_name` to distinguish servers that share a name.
+| Previous API | Replacement |
+| --- | --- |
+| `swiftide::agents::tools::mcp::McpToolbox` | `swiftide::agents::mcp::McpClient` |
+| `McpToolbox::try_from_transport(transport).await?` | `McpClient::connect(transport).await?` |
+| `McpToolbox::from_running_service(service)` | `McpClient::from_running_service(service)` |
+| `with_whitelist` and exclusion filters | `allow` and `deny` consume the client and return the configured value. The last filter wins. |
+| `cancel().await?` | `cancel()` signals shutdown for all clones. |
+
+Agent names change from `server:tool` to `server_tool`. Update saved tool references,
+approval rules and hooks. Swiftide replaces unsupported characters with underscores
+and limits names to 64 characters. Use `with_name` to override the server prefix.
+Filters and direct calls still use the original tool names.
 
 ## Typed Task Graphs
 
@@ -348,7 +397,7 @@ Swiftide integrations are feature-gated so application builds stay intentional.
 | Area | Supported integrations |
 | --- | --- |
 | LLM providers | OpenAI and Azure OpenAI, Anthropic, Gemini, OpenRouter, AWS Bedrock Converse API, Groq, Ollama, Dashscope |
-| Tooling | MCP toolboxes, local command execution, custom tool executors |
+| Tooling | MCP tools, prompts and resources, local command execution, custom tool executors |
 | Storage and retrieval | Qdrant, Redis, LanceDB, PgVector, DuckDB, Redb |
 | Loading data | Files, scraping, Fluvio, Kafka, Parquet, executor-backed file streams |
 | Code and text processing | Markdown, text splitting, tree-sitter code chunking and metadata |

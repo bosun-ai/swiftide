@@ -1,17 +1,16 @@
-//! This is an example of how to build a Swiftide agent with tools using the MCP protocol.
+//! Let an agent use one tool from the Everything MCP server over stdio.
 //!
-//! The agent in this example prints all messages using a channel.
+//! Install Node.js 24+ with npm and set `OPENAI_API_KEY`. Running the example sends
+//! a request to OpenAI and incurs model usage costs.
+//! `cargo run -p swiftide-examples --example agents-mcp`
 use anyhow::Result;
 use rmcp::transport::{ConfigureCommandExt as _, TokioChildProcess};
 use swiftide::agents::{self, mcp::McpClient};
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    println!("Hello, agents!");
-
     // ANCHOR: setup
     let openai = swiftide::integrations::openai::OpenAI::builder()
-        .default_embed_model("text-embeddings-3-small")
         .default_prompt_model("gpt-4o-mini")
         .build()?;
     // ANCHOR_END: setup
@@ -28,16 +27,20 @@ async fn main() -> Result<()> {
 
     // ANCHOR: tools
     let transport = TokioChildProcess::new(tokio::process::Command::new("npx").configure(|cmd| {
-        cmd.args(["-y", "@modelcontextprotocol/server-everything"]);
+        cmd.env_remove("OPENAI_API_KEY")
+            .args(["-y", "@modelcontextprotocol/server-everything@2.5.1"]);
     }))?;
-    let everything_toolbox = McpClient::connect(transport).await?.allow(["add"]);
+    // Filters use the original tool name. The model sees demo_get-sum.
+    let client = McpClient::connect(transport)
+        .await?
+        .with_name("demo")
+        .allow(["get-sum"]);
     // ANCHOR_END: tools
 
     // ANCHOR: agent
     agents::Agent::builder()
         .llm(&openai)
-        // Add the toolbox to the agent
-        .add_toolbox(everything_toolbox)
+        .add_toolbox(client)
         // Every message added by the agent will be printed to stdout
         .on_new_message(move |_, msg| {
             let msg = msg.to_string();
@@ -48,7 +51,7 @@ async fn main() -> Result<()> {
             })
         })
         .build()?
-        .query("Use the add tool to add 1 and 2")
+        .query("Use demo_get-sum to add 1 and 2")
         .await?;
     // ANCHOR_END: agent
 

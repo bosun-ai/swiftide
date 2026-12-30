@@ -1,6 +1,6 @@
 ---
 name: swiftide
-description: Write Rust code with Swiftide, a library for LLM agents, typed task graphs and streaming RAG (indexing and query) pipelines. Covers installing with the right feature flags, building agents with #[swiftide::tool] tools, hooks, structured stop payloads, human approval and MCP toolboxes, wiring Task graphs with fan-out, join and pause/resume, and indexing and querying with Qdrant, LanceDB, FastEmbed and OpenAI-compatible endpoints. Use when a Rust project depends on the swiftide crate (or swiftide-agents, swiftide-tasks, swiftide-indexing, swiftide-query), when the user asks to build an agent, tool-calling loop, task graph or RAG pipeline in Rust, or when fixing Swiftide compile errors such as missing feature flags.
+description: Write Rust code with Swiftide, a library for LLM agents, typed task graphs and streaming RAG (indexing and query) pipelines. Covers installing with the right feature flags, building agents with #[swiftide::tool] tools, hooks, structured stop payloads, human approval and MCP clients, wiring Task graphs with fan-out, join and pause/resume, and indexing and querying with Qdrant, LanceDB, FastEmbed and OpenAI-compatible endpoints. Use when a Rust project depends on the swiftide crate (or swiftide-agents, swiftide-tasks, swiftide-indexing, swiftide-query), when the user asks to build an agent, tool-calling loop, task graph or RAG pipeline in Rust, or when fixing Swiftide compile errors such as missing feature flags.
 license: MIT
 ---
 
@@ -138,7 +138,7 @@ Key APIs: `agent.query(prompt)` (runs until stop), `agent.query_once(prompt)`, `
 Structured output: `StopWithArgs::with_parameters_schema(schema_for!(MyType))`, then read
 `StopReason::RequestedByTool(_, Some(payload))` and deserialize. Human approval: wrap a tool in
 `ApprovalRequired::new(tool)`, then `agent.context().feedback_received(&tool_call,
-&ToolFeedback::approved())` and `agent.run()`. MCP: `McpClient::connect(transport)` or
+&ToolFeedback::approved())` and `agent.run()`. For MCP, use `swiftide::agents::mcp::McpClient::connect(transport).await?` or
 `McpClient::from_running_service(service)`, then `.allow([...])` and `add_toolbox`.
 Details and full snippets: `references/agents.md`.
 

@@ -13,7 +13,10 @@ use swiftide_core::{
 };
 
 impl<H: Service<RoleClient>> McpClient<H> {
-    /// Only expose these original server tool names. Replaces any previous filter.
+    /// Expose only the listed server tools to the agent. Names are exact and case-sensitive.
+    ///
+    /// Call this before registering the client. An empty list hides all server tools.
+    /// Replaces any previous filter. Direct requests and opt-in resource tools are unaffected.
     #[must_use]
     pub fn allow(mut self, names: impl IntoIterator<Item = impl Into<String>>) -> Self {
         Arc::make_mut(&mut self.options).filter =
@@ -21,7 +24,8 @@ impl<H: Service<RoleClient>> McpClient<H> {
         self
     }
 
-    /// Hide these original server tool names. Replaces any previous filter.
+    /// Hide the listed server tools from the agent. Match exact names before prefixing.
+    /// Replaces any previous filter. New server tools are visible unless explicitly denied.
     #[must_use]
     pub fn deny(mut self, names: impl IntoIterator<Item = impl Into<String>>) -> Self {
         Arc::make_mut(&mut self.options).filter =
@@ -29,7 +33,9 @@ impl<H: Service<RoleClient>> McpClient<H> {
         self
     }
 
-    /// List all tools with their original schemas and metadata, regardless of agent filters.
+    /// List all pages of tools with original schemas and metadata, regardless of agent filters.
+    /// Returns an empty list when the server does not advertise tools. To inspect what
+    /// the agent will see, call [`swiftide_core::ToolBox::available_tools`] instead.
     ///
     /// # Errors
     /// Returns request failures.
@@ -40,7 +46,23 @@ impl<H: Service<RoleClient>> McpClient<H> {
         self.request(self.service.list_all_tools()).await
     }
 
-    /// Invoke an original server tool directly and return its full response, including errors.
+    /// Call a tool by its original name with an optional JSON object of arguments.
+    ///
+    /// A successful request can still report a tool failure. Inspect `is_error` before
+    /// consuming the result. The agent integration converts such failures to tool errors
+    /// so they count toward the retry limit. Direct calls preserve all response blocks.
+    ///
+    /// ```no_run
+    /// use serde_json::json;
+    /// use swiftide_agents::mcp::McpClient;
+    ///
+    /// # async fn example(client: &McpClient) -> anyhow::Result<()> {
+    /// let args = serde_json::from_value(json!({"a": 7, "b": 6}))?;
+    /// let result = client.call_tool("get-sum", Some(args)).await?;
+    /// anyhow::ensure!(result.is_error != Some(true), "Sum failed");
+    /// println!("{:?}", result.content);
+    /// # Ok(()) }
+    /// ```
     ///
     /// # Errors
     /// Returns an error for unsupported tools or a failed request.

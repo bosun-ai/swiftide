@@ -10,14 +10,18 @@ use std::sync::Arc;
 
 impl<H: Service<RoleClient>> McpClient<H> {
     /// Allow the model to list and read resources independently of tool filters.
-    /// Enable only for servers whose resources the agent may access.
+    /// Disabled by default. When resources are advertised, this registers
+    /// `list_resources`, `list_resource_templates` and `read_resource` with the same
+    /// prefix as other tools. The model can request any URI the server permits.
+    /// Resource contents are fetched only on demand.
     #[must_use]
     pub fn with_resource_tools(mut self) -> Self {
         Arc::make_mut(&mut self.options).resources = true;
         self
     }
 
-    /// List resources across all pages.
+    /// List resource descriptions across all pages without reading their contents.
+    /// Returns an empty list when the server does not advertise resources.
     ///
     /// # Errors
     /// Returns request failures.
@@ -28,7 +32,8 @@ impl<H: Service<RoleClient>> McpClient<H> {
         self.request(self.service.list_all_resources()).await
     }
 
-    /// List resource templates across all pages.
+    /// List URI templates across all pages. Returns an empty list when resources are
+    /// unsupported. Expand a template before passing its URI to [`Self::read_resource`].
     ///
     /// # Errors
     /// Returns request failures.
@@ -40,7 +45,22 @@ impl<H: Service<RoleClient>> McpClient<H> {
             .await
     }
 
-    /// Read a resource by URI.
+    /// Read all contents at a concrete URI, including text and binary data.
+    /// This direct operation does not require [`Self::with_resource_tools`].
+    ///
+    /// ```no_run
+    /// use rmcp::model::ResourceContents;
+    /// use swiftide_agents::mcp::McpClient;
+    ///
+    /// # async fn example(client: &McpClient) -> anyhow::Result<()> {
+    /// let resource = client.read_resource("demo://resource/dynamic/text/17").await?;
+    /// for part in resource.contents {
+    ///     if let ResourceContents::TextResourceContents { text, .. } = part {
+    ///         println!("{text}");
+    ///     }
+    /// }
+    /// # Ok(()) }
+    /// ```
     ///
     /// # Errors
     /// Returns an error for unsupported resources or a failed request.

@@ -6,7 +6,9 @@ use rmcp::{
 };
 
 impl<H: Service<RoleClient>> McpClient<H> {
-    /// Discover user-selectable prompts across all pages.
+    /// Discover user-selectable prompts and their arguments across all pages.
+    /// Returns an empty list when the server does not advertise prompts.
+    /// Prompts are never registered as agent tools.
     ///
     /// # Errors
     /// Returns request failures.
@@ -17,7 +19,8 @@ impl<H: Service<RoleClient>> McpClient<H> {
         self.request(self.service.list_all_prompts()).await
     }
 
-    /// Resolve a selected prompt. Preserve message order and roles when adding the
+    /// Resolve a selected prompt by name. Supply a JSON object of string arguments or
+    /// `None` for a prompt without arguments. Preserve message order and roles when adding the
     /// returned messages to your conversation. Review server content before use.
     ///
     /// For example, add a trusted text-only prompt to an agent context.
@@ -28,7 +31,7 @@ impl<H: Service<RoleClient>> McpClient<H> {
     /// use swiftide_core::{AgentContext, chat_completion::ChatMessage};
     ///
     /// # async fn example(client: &McpClient, context: &dyn AgentContext) -> anyhow::Result<()> {
-    /// let prompt = client.get_prompt("review", None).await?;
+    /// let prompt = client.get_prompt("simple-prompt", None).await?;
     /// let mut messages = Vec::new();
     /// for message in prompt.messages {
     ///     let ContentBlock::Text(text) = message.content else {
