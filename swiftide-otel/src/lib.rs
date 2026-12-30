@@ -18,10 +18,13 @@ pub use events::{Content, GenAiEvents, details, retrieval_details, tool_details}
 
 /// Preserve array types that cannot be recorded by tracing's primitive field API.
 #[doc(hidden)]
-pub fn finish_reasons(mut reasons: impl Iterator<Item = &'static str>) {
+pub fn finish_reasons(reasons: impl Iterator<Item = &'static str>) {
+    set_finish_reasons(&telemetry::current_model(), reasons);
+}
+
+fn set_finish_reasons(span: &tracing::Span, mut reasons: impl Iterator<Item = &'static str>) {
     use tracing_opentelemetry::OpenTelemetrySpanExt as _;
     let Some(first) = reasons.next() else { return };
-    let span = telemetry::current_model();
     if span.is_disabled() {
         return;
     }

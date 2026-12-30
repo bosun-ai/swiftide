@@ -120,7 +120,7 @@ fn content_is_opt_in_redacted_and_structured() {
     let sdk = SdkLoggerProvider::builder()
         .with_simple_exporter(exported.clone())
         .build();
-    let subscriber = tracing_subscriber::registry().with(GenAiEvents(sdk.logger("test")));
+    let subscriber = tracing_subscriber::registry().with(GenAiEvents::new(sdk.logger("test")));
     tracing::subscriber::with_default(subscriber, || {
         swiftide_otel::details(
             || panic!("default must not inspect content"),
@@ -132,7 +132,7 @@ fn content_is_opt_in_redacted_and_structured() {
     assert!(exported.get_emitted_logs().unwrap().is_empty());
     let subscriber = tracing_subscriber::registry()
         .with(Content::new(|s| Some(s.replace("secret", "safe"))).with_limit(5))
-        .with(GenAiEvents(sdk.logger("test")));
+        .with(GenAiEvents::new(sdk.logger("test")));
     tracing::subscriber::with_default(subscriber, || {
         swiftide_otel::details(|| Some("secret🦀"), None, "openai", Some("model"));
     });
@@ -165,9 +165,12 @@ async fn dropping_a_partial_stream_does_not_report_a_model_failure() {
         Box::pin(futures_util::stream::pending()) as swiftide_core::ChatCompletionStream
     })
     .await;
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let cancelled = std::time::SystemTime::now();
     drop(stream);
     let spans = exported.get_finished_spans().unwrap();
     assert_eq!(spans.len(), 1);
+    assert!(spans[0].end_time >= cancelled);
     assert_eq!(spans[0].status, opentelemetry::trace::Status::Unset);
     assert!(
         spans[0]
@@ -536,4 +539,68 @@ fn one_mcp_tool_execution_contributes_once_to_both_durations() {
                 .all(|a| a.key.as_str() != "gen_ai.tool.call.id")
         );
     }
+}
+
+#[test]
+fn log_records_respect_explicit_contextual_and_absent_parents() {
+    use opentelemetry::trace::TraceContextExt as _;
+    use tracing_opentelemetry::OpenTelemetrySpanExt as _;
+    let exported = InMemoryLogExporter::default();
+    let logs = SdkLoggerProvider::builder()
+        .with_simple_exporter(exported.clone())
+        .build();
+    let traces = SdkTracerProvider::builder().build();
+    let subscriber = tracing_subscriber::registry()
+        .with(OpenTelemetryLayer::new(traces.tracer("test")))
+        .with(GenAiEvents::new(logs.logger("test")));
+    let _subscriber = tracing::subscriber::set_default(subscriber);
+    let parent = tracing::info_span!("explicit");
+    let current = tracing::info_span!("current");
+    let _entered = current.enter();
+    tracing::info!(target:"swiftide::events",parent:&parent,"explicit");
+    tracing::info!(target:"swiftide::events","contextual");
+    tracing::info!(target:"swiftide::events",parent:None,"root");
+    let records = exported.get_emitted_logs().unwrap();
+    assert_eq!(records.len(), 3);
+    for (record, expected) in records.iter().zip([parent.context(), current.context()]) {
+        let context = record.record.trace_context().unwrap();
+        assert_eq!(context.span_id, expected.span().span_context().span_id());
+        assert_eq!(context.trace_id, expected.span().span_context().trace_id());
+    }
+    assert!(records[2].record.trace_context().is_none());
+}
+
+#[tokio::test]
+async fn separate_finish_chunks_preserve_choice_order() {
+    let exported = InMemorySpanExporter::default();
+    let traces = SdkTracerProvider::builder()
+        .with_simple_exporter(exported.clone())
+        .build();
+    let subscriber =
+        tracing_subscriber::registry().with(OpenTelemetryLayer::new(traces.tracer("test")));
+    let _subscriber = tracing::subscriber::set_default(subscriber);
+    let span = telemetry::model_span("openai", Some("test"), None, true);
+    let mut stream = telemetry::stream(span, async {
+        let chunks =
+            futures_util::stream::iter([(1, "length"), (0, "stop")]).map(|(index, reason)| {
+                telemetry::record_finish_reason(index, reason);
+                Ok(ChatCompletionResponse::default())
+            });
+        Box::pin(chunks) as swiftide_core::ChatCompletionStream
+    })
+    .await;
+    while stream.next().await.is_some() {}
+    let spans = exported.get_finished_spans().unwrap();
+    let reasons = spans[0]
+        .attributes
+        .iter()
+        .find(|kv| kv.key.as_str() == "gen_ai.response.finish_reasons")
+        .unwrap();
+    assert_eq!(
+        reasons.value,
+        Value::Array(opentelemetry::Array::String(vec![
+            "stop".into(),
+            "length".into()
+        ]))
+    );
 }

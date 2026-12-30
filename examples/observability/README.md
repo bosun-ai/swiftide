@@ -35,9 +35,12 @@ show peak cumulative readings in the selected window, intended for a single loca
 Restarting a process can reset a counter.
 
 For a real MCP server, install the [test SDK](../../swiftide-agents/src/mcp/interop.rs) into
-`MCP_TEST_DIR` then run the following command with the same model configuration.
+`MCP_TEST_DIR` and set `OPENAI_API_KEY`, `OPENAI_BASE_URL` and `OPENAI_MODEL`. This test requires all three.
+For example, with the public OpenAI endpoint and a key already exported, run
 
 ```sh
+export OPENAI_BASE_URL=https://api.openai.com/v1
+export OPENAI_MODEL=gpt-4.1-mini
 cargo test -p release-notes-agent --test mcp_observability -- --ignored
 ```
 
@@ -62,7 +65,7 @@ let spans = OpenTelemetryLayer::new(traces.tracer("my-app"))
 tracing_subscriber::registry()
     .with(spans)
     .with(GenAiMetrics::new(&metrics.meter("swiftide")))
-    .with(GenAiEvents(logs.logger("swiftide")))
+    .with(GenAiEvents::new(logs.logger("swiftide")))
     .init();
 ```
 

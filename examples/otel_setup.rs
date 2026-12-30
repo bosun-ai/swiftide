@@ -77,7 +77,7 @@ impl Telemetry {
         };
         let bridge = events
             .as_ref()
-            .map(|sdk| swiftide::otel::GenAiEvents(sdk.logger("swiftide")));
+            .map(|sdk| swiftide::otel::GenAiEvents::new(sdk.logger("swiftide")));
         let measurements = metrics
             .as_ref()
             .map(|sdk| swiftide::otel::GenAiMetrics::new(&sdk.meter("swiftide")));
@@ -91,12 +91,16 @@ impl Telemetry {
                     swiftide::otel::gen_ai,
                 ))
         });
-        tracing_subscriber::registry()
+        let subscriber = tracing_subscriber::registry()
             .with(logs)
             .with(measurements)
-            .with(traces)
-            .with(bridge)
-            .try_init()?;
+            .with(traces);
+        // Option<Layer> does not forward on_register_dispatch.
+        if let Some(bridge) = bridge {
+            subscriber.with(bridge).try_init()?;
+        } else {
+            subscriber.try_init()?;
+        }
         Ok(Self(provider, metrics, events))
     }
 

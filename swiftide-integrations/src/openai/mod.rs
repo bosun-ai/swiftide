@@ -753,24 +753,24 @@ fn record_response(response: &async_openai::types::chat::CreateChatCompletionRes
         )
         .record("gen_ai.response.id", &response.id)
         .record("gen_ai.response.model", &response.model);
-    record_reasons(
+    swiftide_otel::finish_reasons(
         response
             .choices
             .iter()
-            .filter_map(|choice| choice.finish_reason.as_ref()),
+            .filter_map(|choice| choice.finish_reason.map(finish_reason)),
     );
 }
 
 #[cfg(feature = "otel")]
-fn record_reasons<'a>(reasons: impl Iterator<Item = &'a async_openai::types::chat::FinishReason>) {
+fn finish_reason(reason: async_openai::types::chat::FinishReason) -> &'static str {
     use async_openai::types::chat::FinishReason;
-    swiftide_otel::finish_reasons(reasons.map(|reason| match reason {
+    match reason {
         FinishReason::Stop => "stop",
         FinishReason::Length => "length",
         FinishReason::ContentFilter => "content_filter",
         FinishReason::ToolCalls => "tool_calls",
         FinishReason::FunctionCall => "function_call",
-    }));
+    }
 }
 
 #[cfg(test)]
