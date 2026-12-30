@@ -297,15 +297,8 @@ impl<
                                     || delta.refusal.as_ref().is_some_and(|s| !s.is_empty())
                                     || delta
                                         .tool_calls
-                                        .iter()
-                                        .flatten()
-                                        .filter_map(|call| call.function.as_ref())
-                                        .any(|f| {
-                                            f.name.as_ref().is_some_and(|s| !s.is_empty())
-                                                || f.arguments
-                                                    .as_ref()
-                                                    .is_some_and(|s| !s.is_empty())
-                                        })
+                                        .as_deref()
+                                        .is_some_and(crate::openai::stream_output::has_tool_delta)
                             }) {
                                 swiftide_otel::telemetry::received_chunk();
                             }
@@ -355,6 +348,12 @@ impl<
                                     (usage.details, state.usage.as_mut())
                                 {
                                     state_usage.details = Some(details);
+                                }
+                                #[cfg(feature = "otel")]
+                                if !client.stream_full
+                                    && let Some(tokens) = &state.usage
+                                {
+                                    swiftide_otel::telemetry::record_usage(tokens);
                                 }
                             }
 

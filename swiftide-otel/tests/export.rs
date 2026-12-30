@@ -369,3 +369,52 @@ async fn content_policy_sees_only_the_latest_user_turn() {
         .unwrap();
     }
 }
+
+#[tokio::test]
+async fn model_called_from_a_stream_callback_owns_its_usage() {
+    let exported = InMemorySpanExporter::default();
+    let sdk = SdkTracerProvider::builder()
+        .with_simple_exporter(exported.clone())
+        .build();
+    let subscriber =
+        tracing_subscriber::registry().with(OpenTelemetryLayer::new(sdk.tracer("test")));
+    let _subscriber = tracing::subscriber::set_default(subscriber);
+    let outer = telemetry::model_span("openai", Some("outer"), None, true);
+    let mut stream = telemetry::stream(outer, async {
+        Box::pin(futures_util::stream::once(async {
+            telemetry::record_usage(&Usage {
+                prompt_tokens: 7,
+                ..Default::default()
+            });
+            let inner = telemetry::model_span("openai", Some("inner"), None, false);
+            telemetry::request(inner, async {
+                tokio::task::yield_now().await;
+                telemetry::record_usage(&Usage {
+                    prompt_tokens: 15,
+                    ..Default::default()
+                });
+                Ok(())
+            })
+            .await?;
+            Err(
+                swiftide_core::chat_completion::errors::LanguageModelError::transient(
+                    "callback failed",
+                ),
+            )
+        })) as swiftide_core::ChatCompletionStream
+    })
+    .await;
+    assert!(stream.next().await.unwrap().is_err());
+    drop(stream);
+    let spans = exported.get_finished_spans().unwrap();
+    for (name, expected) in [("chat outer", 7), ("chat inner", 15)] {
+        let span = spans.iter().find(|s| s.name == name).unwrap();
+        let counts: Vec<_> = span
+            .attributes
+            .iter()
+            .filter(|a| a.key.as_str() == "gen_ai.usage.input_tokens")
+            .map(|a| &a.value)
+            .collect();
+        assert_eq!(counts, [&Value::I64(expected)]);
+    }
+}

@@ -146,7 +146,17 @@ impl LegacyToolbox {
 
 #[async_trait]
 impl ToolBox for LegacyToolbox {
-    #[cfg_attr(feature="otel", tracing::instrument(target="swiftide::gen_ai",name="tools/list",skip_all, fields(otel.kind="client",mcp.method.name="tools/list", error.type, otel.status_code)))]
+    #[cfg_attr(feature = "otel", tracing::instrument(
+        target = "swiftide::gen_ai",
+        name = "tools/list",
+        skip_all,
+        fields(
+            otel.kind = "client",
+            mcp.method.name = "tools/list",
+            error.type,
+            otel.status_code
+        )
+    ))]
     async fn available_tools(&self) -> Result<Vec<Box<dyn Tool>>> {
         let result = async {
             let Some(service) = &*self.service.read().await else {
@@ -156,8 +166,10 @@ impl ToolBox for LegacyToolbox {
             let peer_info = service.peer_info();
 
             tracing::debug!(name = self.name(), "Listing tools from mcp server");
-            let tools = service.list_all_tools().await;
-            let tools = tools.context("Failed to list tools")?;
+            let tools = service
+                .list_all_tools()
+                .await
+                .context("Failed to list tools")?;
 
             let filter = self.filter.as_ref();
             let server_name = tool_name_prefix(
@@ -259,7 +271,20 @@ struct McpTool {
 
 #[async_trait]
 impl Tool for McpTool {
-    #[cfg_attr(feature="otel", tracing::instrument(target="swiftide::gen_ai",name="tools/call",skip_all, fields(otel.kind="client",otel.name=%format_args!("tools/call {}",self.server_tool_name),mcp.method.name="tools/call", gen_ai.operation.name="execute_tool", gen_ai.tool.name=%self.server_tool_name, error.type, otel.status_code)))]
+    #[cfg_attr(feature = "otel", tracing::instrument(
+        target = "swiftide::gen_ai",
+        name = "tools/call",
+        skip_all,
+        fields(
+            otel.kind = "client",
+            mcp.method.name = "tools/call",
+            otel.name = %format_args!("tools/call {}", self.server_tool_name),
+            gen_ai.operation.name = "execute_tool",
+            gen_ai.tool.name = %self.server_tool_name,
+            error.type,
+            otel.status_code
+        )
+    ))]
     async fn invoke(
         &self,
         _agent_context: &dyn swiftide_core::AgentContext,
@@ -286,8 +311,10 @@ impl Tool for McpTool {
                 .into());
             };
 
-            let response = service.call_tool(request).await;
-            let response = response.context("Failed to call tool")?;
+            let response = service
+                .call_tool(request)
+                .await
+                .context("Failed to call tool")?;
 
             let rmcp::model::CallToolResult {
                 content,

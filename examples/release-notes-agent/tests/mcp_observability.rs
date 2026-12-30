@@ -40,7 +40,9 @@ async fn invoice_tools_and_resources() -> Result<()> {
         .add_toolbox(client.allow(["invoice.total"]).with_resource_tools())
         .limit(6)
         .build()?;
-    let result=agent.query("Use the invoice tool for 13 units at 9 each. List resources and read the payment terms. Then stop.").await;
+    let result = agent.query(
+        "Use the invoice tool for 13 units at 9 each. List resources and read the payment terms. Then stop.",
+    ).await;
     let flush = telemetry.flush().await;
     if let Err(error) = result {
         if let Err(flush_error) = flush {
@@ -52,7 +54,11 @@ async fn invoice_tools_and_resources() -> Result<()> {
     flush?;
     let messages = agent.history().await?;
     for expected in ["117", "Net 30"] {
-        assert!(messages.iter().any(|message|matches!(message,ChatMessage::ToolOutput(_,out) if out.content().is_some_and(|s|s.contains(expected)))));
+        assert!(messages.iter().any(|message| matches!(
+            message,
+            ChatMessage::ToolOutput(_, output)
+                if output.content().is_some_and(|text| text.contains(expected))
+        )));
     }
     Ok(())
 }

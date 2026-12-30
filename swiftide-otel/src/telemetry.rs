@@ -92,44 +92,56 @@ pub async fn request<T>(
     future: impl Future<Output = Result<T, LanguageModelError>>,
 ) -> Result<T, LanguageModelError> {
     if span.is_disabled() {
-        return future.await;
+        return outside_stream(future).await;
     }
-    future
-        .instrument(span.clone())
+    outside_stream(future.instrument(span.clone()))
         .await
         .inspect_err(|err| failed(&span, err))
 }
 
 // A provider may enter a nested span (e.g. Langfuse) while polling. Scope
 // this borrow to a single synchronous poll, never across an await or task hop.
-scoped_tls::scoped_thread_local!(static STREAM: StreamState);
+scoped_tls::scoped_thread_local!(static STREAM: Option<StreamState>);
 
-pub fn current_model() -> Span {
+// A provider callback can start a separate model request inside a poll.
+// Hide the outer stream for each poll of the nested request, including setup.
+async fn outside_stream<T>(future: impl Future<Output = T>) -> T {
+    if !STREAM.is_set() {
+        return future.await;
+    }
+    let mut future = std::pin::pin!(future);
+    std::future::poll_fn(|cx| STREAM.set(&None, || future.as_mut().poll(cx))).await
+}
+
+fn with_stream<T>(f: impl FnOnce(&StreamState) -> T) -> Option<T> {
     if STREAM.is_set() {
-        STREAM.with(|state| state.span.clone())
+        STREAM.with(|stream| stream.as_ref().map(f))
     } else {
-        Span::current()
+        None
     }
 }
 
+pub fn current_model() -> Span {
+    with_stream(|state| state.span.clone()).unwrap_or_else(Span::current)
+}
+
 pub fn record_usage(tokens: &Usage) {
-    if STREAM.is_set() {
-        STREAM.with(|state| state.latest_usage.set(Some(tokens.clone())));
-    } else {
+    if with_stream(|state| state.latest_usage.set(Some(tokens.clone()))).is_none() {
         usage(&Span::current(), tokens);
     }
 }
 
 /// Call once for each decoded provider event carrying new output.
 pub fn received_chunk() {
-    if STREAM.is_set() {
-        STREAM.with(|state| {
-            if state.first.replace(false) {
-                state.span.record("gen_ai.response.time_to_first_chunk", state.started.elapsed().as_secs_f64());
-            }
-            tracing::trace!(target: "swiftide::metrics::chunk", parent: &state.span, "output chunk");
-        });
-    }
+    with_stream(|state| {
+        if state.first.replace(false) {
+            state.span.record(
+                "gen_ai.response.time_to_first_chunk",
+                state.started.elapsed().as_secs_f64(),
+            );
+        }
+        tracing::trace!(target: "swiftide::metrics::chunk", parent: &state.span, "output chunk");
+    });
 }
 
 /// Keep the same request span through setup and polling, including early drop.
@@ -138,40 +150,42 @@ pub async fn stream(
     future: impl Future<Output = ChatCompletionStream>,
 ) -> ChatCompletionStream {
     if span.is_disabled() {
-        return future.await;
+        return outside_stream(future).await;
     }
     let state = StreamState {
         first: Cell::new(true),
         started: Instant::now(),
         span,
-        finished: false,
+        finished: Cell::new(false),
         latest_usage: Cell::new(None),
     };
-    let inner = future.instrument(state.span.clone()).await;
-    let mut active = Some((inner, state));
+    let inner = outside_stream(future.instrument(state.span.clone())).await;
+    let mut inner = Some(inner);
+    let mut state = Some(state);
     Box::pin(futures_util::stream::poll_fn(move |cx| {
-        let Some((inner, state)) = active.as_mut() else {
+        let (Some(source), Some(active)) = (inner.as_mut(), state.as_ref()) else {
             return std::task::Poll::Ready(None);
         };
-        let entered = state.span.enter();
-        let item = std::task::ready!(STREAM.set(state, || inner.as_mut().poll_next(cx)));
+        let entered = active.span.enter();
+        let item = std::task::ready!(STREAM.set(&state, || source.as_mut().poll_next(cx)));
         match &item {
             Some(Ok(chunk)) => {
                 // Some providers repeat cumulative usage on every delta. Keep
                 // the latest totals and record them once when the stream closes.
                 if let Some(tokens) = &chunk.usage {
-                    state.latest_usage.set(Some(tokens.clone()));
+                    active.latest_usage.set(Some(tokens.clone()));
                 }
             }
             Some(Err(err)) => {
-                failed(&state.span, err);
-                state.finished = true;
+                failed(&active.span, err);
+                active.finished.set(true);
             }
-            None => state.finished = true,
+            None => active.finished.set(true),
         }
         drop(entered);
         if item.is_none() {
-            active = None;
+            inner = None;
+            state = None;
         }
         std::task::Poll::Ready(item)
     }))
@@ -179,7 +193,7 @@ pub async fn stream(
 
 struct StreamState {
     span: Span,
-    finished: bool,
+    finished: Cell<bool>,
     first: Cell<bool>,
     started: Instant,
     latest_usage: Cell<Option<Usage>>,
@@ -189,7 +203,7 @@ impl Drop for StreamState {
         if let Some(tokens) = self.latest_usage.take() {
             usage(&self.span, &tokens);
         }
-        if !self.finished {
+        if !self.finished.get() {
             self.span.record("swiftide.cancelled", true);
         }
     }

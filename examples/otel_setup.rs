@@ -17,10 +17,13 @@ pub struct Telemetry(
 
 impl Telemetry {
     pub fn init(trace: bool) -> Result<Self> {
+        const DEFAULT_LOGS: &str = "warn,swiftide_query=error,async_openai=error,swiftide_integrations=off,swiftide_agents=off";
         let logs = tracing_subscriber::fmt::layer()
             .compact()
             .with_writer(std::io::stderr)
-            .with_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn,swiftide_query=error,async_openai=error,swiftide_integrations=off,swiftide_agents=off")));
+            .with_filter(
+                EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(DEFAULT_LOGS)),
+            );
         let provider = if trace {
             let exporter = opentelemetry_otlp::SpanExporter::builder()
                 .with_http()

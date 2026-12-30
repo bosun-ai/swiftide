@@ -389,10 +389,6 @@ impl Agent {
         tracing::instrument(skip_all, name = "agent.query", err)
     )]
     pub async fn query(&mut self, query: impl Into<Prompt>) -> Result<(), AgentError> {
-        let query = query
-            .into()
-            .render()
-            .map_err(AgentError::FailedToRenderPrompt)?;
         self.run_agent(Some(query), false).await
     }
 
@@ -479,7 +475,8 @@ impl Agent {
             error.type,
             gen_ai.usage.input_tokens,
             gen_ai.usage.output_tokens,
-            swiftide.stop_reason
+            swiftide.stop_reason,
+            swiftide.cancelled
         )
     ))]
     pub(crate) async fn run_agent(
@@ -487,43 +484,38 @@ impl Agent {
         maybe_query: Option<impl Into<Prompt>>,
         just_once: bool,
     ) -> Result<(), AgentError> {
-        #[cfg(feature = "otel")]
-        if let Some(link) = self.approval_link.take() {
-            link.link_to_current();
+        #[cfg(not(feature = "otel"))]
+        {
+            self.run_invocation(maybe_query, just_once).await
         }
+
         #[cfg(feature = "otel")]
         {
+            if let Some(link) = self.approval_link.take() {
+                link.link_to_current();
+            }
             self.invocation_usage = usage::InvocationUsage::default();
-        }
-        let result = self.run_invocation(maybe_query, just_once).await;
-        #[cfg(feature = "otel")]
-        {
             let span = tracing::Span::current();
-            self.invocation_usage.record(&span);
+            let mut agent = scopeguard::guard(self, |agent| {
+                agent.invocation_usage.record(&span);
+                span.record("swiftide.stop_reason", "cancelled")
+                    .record("swiftide.cancelled", true);
+            });
+            let result = agent.run_invocation(maybe_query, just_once).await;
+            let agent = scopeguard::ScopeGuard::into_inner(agent);
+            agent.invocation_usage.record(&span);
             if result.is_err() {
                 span.record("error.type", "agent_error")
-                    .record("otel.status_code", "ERROR");
-            }
-            if let Some(reason) = self.stop_reason() {
-                span.record(
-                    "swiftide.stop_reason",
-                    match reason {
-                        StopReason::RequestedByTool(..) => "tool",
-                        StopReason::AgentFailed(_) => "failed",
-                        StopReason::ToolCallsOverLimit(_) => "tool_limit",
-                        StopReason::FeedbackRequired { .. } => "feedback_required",
-                        StopReason::Error => "error",
-                        StopReason::NoNewMessages => "no_messages",
-                        StopReason::Other(_) => "other",
-                    },
-                );
-
-                if matches!(reason, StopReason::FeedbackRequired { .. }) {
-                    self.approval_link = swiftide_otel::InvocationLink::current();
+                    .record("otel.status_code", "ERROR")
+                    .record("swiftide.stop_reason", "error");
+            } else if let Some(reason) = agent.stop_reason() {
+                span.record("swiftide.stop_reason", usage::stop_reason(reason));
+                if reason.is_feedback_required() {
+                    agent.approval_link = swiftide_otel::InvocationLink::current();
                 }
             }
+            result
         }
-        result
     }
 
     async fn run_invocation(
