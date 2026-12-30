@@ -10478,6 +10478,7 @@ dependencies = [
  "futures-util",
  "itertools 0.14.0",
  "lazy_static",
+ "md-5 0.10.6",
  "metrics",
  "mockall",
  "pin-project",
