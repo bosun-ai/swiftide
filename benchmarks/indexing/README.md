@@ -140,7 +140,7 @@ to load 100 files on two CI runners. Once five master runs are available,
 the same rule as for other timings applies, even if MAD is zero.
 
 Use `--enforce` locally to test the limits.
-CI fails on broken measurements only. After ten master runs and repeated
+These timing and fixed-input heap limits remain advisory in CI. After ten master runs and repeated
 unchanged runs, calibrate each metric before enabling gates in a separate PR.
 Confirm timing regressions with a second run and keep noisy cases advisory.
 
