@@ -69,6 +69,10 @@ tracing_subscriber::registry()
     .init();
 ```
 
+For runtime configuration, use `.with(GenAiEvents::optional(logger))` with an
+`Option<Logger>`. Wrapping the layer itself in `Option` skips the subscriber registration
+needed to associate events with their parent spans.
+
 If the application already installs a trace layer, extend its filter to include Swiftide.
 Keep application parent spans enabled. Set incoming W3C context on the application span with
 `OpenTelemetrySpanExt::set_parent`. Install metric and event layers separately from trace
