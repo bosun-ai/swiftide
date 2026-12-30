@@ -249,7 +249,9 @@ impl<H: Service<RoleClient>> Tool for AgentTool<H> {
                 let failed = result.is_error.unwrap_or_default();
                 let text = render(result);
                 if failed {
-                    return Ok(ToolOutput::fail(text));
+                    return Err(ToolError::unknown(anyhow::anyhow!(
+                        "{original} failed: {text}"
+                    )));
                 }
                 text
             }

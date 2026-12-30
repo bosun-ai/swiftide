@@ -53,7 +53,7 @@ fn server(caps: Value, legacy: bool) -> io::DuplexStream {
                 }
                 "tools/call" => match params["name"].as_str().unwrap() {
                     "stall" => continue,
-                    "fail" => {
+                    "echo" if params["arguments"]["text"] == "fail" => {
                         json!({"isError":true,"content":[{"type":"text","text":"try again"}]})
                     }
                     "echo" => json!({"content":[],"structuredContent":params["arguments"]}),
@@ -136,7 +136,14 @@ async fn discovery_preserves_open_arguments_and_mixed_results() {
     assert_eq!(result.content().unwrap(), "{\"text\":null}");
     assert!(client.call_tool("missing", None).await.is_err());
     assert_eq!(
-        client.call_tool("fail", None).await.unwrap().is_error,
+        client
+            .call_tool(
+                "echo",
+                Some(serde_json::from_value(json!({"text":"fail"})).unwrap())
+            )
+            .await
+            .unwrap()
+            .is_error,
         Some(true)
     );
 }
@@ -293,4 +300,40 @@ async fn conflicting_provider_names_fail_instead_of_dispatching_the_wrong_tool()
     assert!(client.available_tools().await.is_err());
     let tools = client.allow(["same.name"]).available_tools().await.unwrap();
     assert_eq!(tools[0].name(), "test_same_name");
+}
+
+#[tokio::test]
+async fn server_errors_count_toward_the_agent_retry_limit() {
+    use crate::{Agent, StopReason};
+    use swiftide_core::{chat_completion::ChatMessage, test_utils::MockChatCompletion};
+
+    let client = McpClient::connect(server(json!({"tools":{}}), false))
+        .await
+        .unwrap();
+    let pending = ToolCall::builder()
+        .id("1")
+        .name("test_echo")
+        .args(r#"{"text":"fail"}"#)
+        .build()
+        .unwrap();
+    let mut agent = Agent::builder()
+        .no_system_prompt()
+        .llm(&MockChatCompletion::new())
+        .add_toolbox(client)
+        .tool_retry_limit(0)
+        .limit(0)
+        .build()
+        .unwrap();
+    agent
+        .add_message(ChatMessage::Assistant(None, Some(vec![pending.clone()])))
+        .await
+        .unwrap();
+    assert!(agent.run().await.is_err());
+    assert_eq!(
+        agent.stop_reason(),
+        Some(&StopReason::ToolCallsOverLimit(pending))
+    );
+    assert!(
+        matches!(agent.history().await.unwrap().last(),Some(ChatMessage::ToolOutput(_,ToolOutput::Fail(reason))) if reason.contains("try again"))
+    );
 }
