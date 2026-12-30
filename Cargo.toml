@@ -167,3 +167,8 @@ module_name_repetitions = "allow"
 missing_fields_in_debug = "allow"
 # Should be fixed asap
 multiple_crate_versions = "allow"
+
+# RUSTSEC-2026-0733. Remove once eventsource-stream releases the UTF-8 BOM fix.
+# https://github.com/jpopesculian/eventsource-stream/pull/10
+[patch.crates-io]
+eventsource-stream = { git = "https://github.com/BrianHung/eventsource-stream", rev = "665393df292ced43b7932b67d54c79a68bebe301" }
