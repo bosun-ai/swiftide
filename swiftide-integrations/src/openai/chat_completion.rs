@@ -86,7 +86,9 @@ impl<
                         request
                             .tools_spec()
                             .iter()
-                            .map(tools_to_openai)
+                            .map(|spec| {
+                                tools_to_openai(spec, self.default_options.tool_strict_enabled())
+                            })
                             .collect::<Result<Vec<_>>>()?,
                     )
                     .tool_choice(ChatCompletionToolChoiceOption::Mode(
@@ -244,7 +246,9 @@ impl<
                     request
                         .tools_spec()
                         .iter()
-                        .map(tools_to_openai)
+                        .map(|spec| {
+                            tools_to_openai(spec, self.default_options.tool_strict_enabled())
+                        })
                         .collect::<Result<Vec<_>>>()?,
                 )
                 .tool_choice(ChatCompletionToolChoiceOption::Mode(
@@ -612,8 +616,8 @@ pub(crate) fn langfuse_json<T>(_value: &T) -> Option<String> {
     None
 }
 
-fn tools_to_openai(spec: &ToolSpec) -> Result<ChatCompletionTools> {
-    let parameters = OpenAiToolSchema::try_from(spec)
+fn tools_to_openai(spec: &ToolSpec, strict: bool) -> Result<ChatCompletionTools> {
+    let parameters = OpenAiToolSchema::new(spec, strict)
         .context("tool schema must be OpenAI compatible")?
         .into_value();
 
@@ -621,7 +625,7 @@ fn tools_to_openai(spec: &ToolSpec) -> Result<ChatCompletionTools> {
         name: spec.name.clone(),
         description: Some(spec.description.clone()),
         parameters: Some(parameters),
-        strict: Some(true),
+        strict: Some(strict),
     };
 
     Ok(ChatCompletionTools::Function(
@@ -833,7 +837,7 @@ mod tests {
             .build()
             .unwrap();
 
-        let tool = tools_to_openai(&spec).expect("tool conversion succeeds");
+        let tool = tools_to_openai(&spec, true).expect("tool conversion succeeds");
 
         let function = match tool {
             ChatCompletionTools::Function(ref tool) => &tool.function,
@@ -864,7 +868,7 @@ mod tests {
             .build()
             .unwrap();
 
-        let tool = tools_to_openai(&spec).expect("tool conversion succeeds");
+        let tool = tools_to_openai(&spec, true).expect("tool conversion succeeds");
 
         let function = match tool {
             ChatCompletionTools::Function(ref tool) => &tool.function,
@@ -1542,6 +1546,79 @@ data: [DONE]\n\n";
         let response = openai.complete(&request).await.unwrap();
 
         assert_eq!(response.message(), Some("extra body validated"));
+    }
+
+    /// The tools a client puts on the wire through each endpoint, streamed and not.
+    async fn sent_tools(options: Options, use_responses_api: bool) -> Vec<serde_json::Value> {
+        #[allow(dead_code)]
+        #[derive(schemars::JsonSchema)]
+        struct SearchArgs {
+            query: String,
+            limit: Option<u32>,
+        }
+
+        // The answer does not matter, only what was asked.
+        let mock_server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(400))
+            .mount(&mock_server)
+            .await;
+        let config = async_openai::config::OpenAIConfig::new().with_api_base(mock_server.uri());
+        let openai = OpenAI::builder()
+            .client(async_openai::Client::with_config(config))
+            .default_prompt_model("some-model")
+            .default_options(options)
+            .use_responses_api(use_responses_api)
+            .build()
+            .unwrap();
+        let request = ChatCompletionRequest::builder()
+            .messages(vec![ChatMessage::User("hi".into())])
+            .tool_specs([ToolSpec::builder()
+                .name("search")
+                .description("Search the code")
+                .parameters_schema(schemars::schema_for!(SearchArgs))
+                .build()
+                .unwrap()])
+            .build()
+            .unwrap();
+
+        openai.complete(&request).await.unwrap_err();
+        let _ = openai.complete_stream(&request).await.next().await;
+
+        let requests = mock_server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 2, "one plain and one streamed request");
+        requests
+            .iter()
+            .map(|request| {
+                let mut body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+                let tool = body["tools"][0].take();
+                // Chat completions nest what the Responses API keeps at the top level.
+                tool.get("function").cloned().unwrap_or(tool)
+            })
+            .collect()
+    }
+
+    #[test_case::test_case(false; "chat completions")]
+    #[test_case::test_case(true; "responses")]
+    #[test_log::test(tokio::test)]
+    async fn tools_are_strict_with_every_argument_required_by_default(use_responses_api: bool) {
+        for tool in sent_tools(Options::default(), use_responses_api).await {
+            assert_eq!(tool["strict"], true);
+            assert_eq!(tool["parameters"]["required"], json!(["limit", "query"]));
+        }
+    }
+
+    #[test_case::test_case(false; "chat completions")]
+    #[test_case::test_case(true; "responses")]
+    #[test_log::test(tokio::test)]
+    async fn tools_that_are_not_strict_keep_optional_arguments_optional(use_responses_api: bool) {
+        let options = Options::builder().tool_strict(false).build().unwrap();
+
+        for tool in sent_tools(options, use_responses_api).await {
+            assert_eq!(tool["strict"], false);
+            assert_eq!(tool["parameters"]["required"], json!(["query"]));
+            assert_eq!(tool["parameters"]["additionalProperties"], false);
+        }
     }
 
     #[test_log::test(tokio::test)]
