@@ -84,13 +84,19 @@ impl SimplePrompt for Anthropic {
             .context("No messages in response")
             .map_err(LanguageModelError::permanent)?;
 
-        // Thinking blocks can precede the text, so look for the first text block
-        content
-            .into_iter()
-            .find_map(|block| match block {
-                MessageContent::Text(text) => Some(text.text),
-                _ => None,
-            })
+        // Thinking blocks can precede or be interleaved with text blocks; concatenate all text
+        // blocks in order.
+        let mut text_out: Option<String> = None;
+        for block in content {
+            if let MessageContent::Text(text) = block {
+                match &mut text_out {
+                    Some(existing) => existing.push_str(&text.text),
+                    None => text_out = Some(text.text),
+                }
+            }
+        }
+
+        text_out
             .context("No text in response")
             .map_err(LanguageModelError::permanent)
     }
@@ -163,5 +169,32 @@ mod tests {
         let result = client.prompt("hello".into()).await.unwrap();
 
         assert_eq!(result, "mocked response");
+    }
+
+    #[tokio::test]
+    async fn test_simple_prompt_concatenates_multiple_text_blocks() {
+        let mock_server = MockServer::start().await;
+
+        Mock::given(method("POST"))
+            .and(path("/v1/messages"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "content": [
+                    {"type": "thinking", "thinking": "hmm", "signature": "sig"},
+                    {"type": "text", "text": "Hello, "},
+                    {"type": "text", "text": "world!"}
+                ]
+            })))
+            .mount(&mock_server)
+            .await;
+
+        let client = async_anthropic::Client::builder()
+            .base_url(mock_server.uri())
+            .build()
+            .unwrap();
+        let client = Anthropic::builder().client(client).build().unwrap();
+
+        let result = client.prompt("hello".into()).await.unwrap();
+
+        assert_eq!(result, "Hello, world!");
     }
 }
