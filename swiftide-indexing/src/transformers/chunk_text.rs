@@ -119,19 +119,27 @@ impl ChunkerTransformer for ChunkText {
     /// Splits text while preserving node fields and the original parent identity on every output.
     #[tracing::instrument(skip_all, name = "transformers.chunk_text")]
     async fn transform_node(&self, node: TextNode) -> IndexingStream<String> {
-        let chunks = self
+        let parent_offset = node.offset;
+        let (offsets, chunks): (Vec<usize>, Vec<String>) = self
             .chunker
-            .chunks(&node.chunk)
-            .filter_map(|chunk| {
+            .chunk_indices(&node.chunk)
+            .filter_map(|(offset, chunk)| {
                 let trim = chunk.trim();
                 if trim.is_empty() || trim.len() < self.min_size() {
                     None
                 } else {
-                    Some(chunk.to_string())
+                    Some((parent_offset + offset, chunk.to_string()))
                 }
             })
-            .collect::<Vec<String>>();
-        IndexingStream::iter(node.into_chunks(chunks).map(Ok))
+            .unzip();
+        IndexingStream::iter(
+            node.into_chunks(chunks)
+                .zip(offsets)
+                .map(|(mut chunk_node, offset)| {
+                    chunk_node.offset = offset;
+                    Ok(chunk_node)
+                }),
+        )
     }
 
     /// Returns the configured concurrency limit for chunk processing.
@@ -164,6 +172,26 @@ mod test {
             .await
             .unwrap();
         assert_eq!(chunks, ["Héllo 🌐", "next line", "वाक्य।"].repeat(64));
+    }
+
+    #[tokio::test]
+    async fn chunk_offsets_are_byte_positions_in_source() {
+        let text = "First paragraph here.\n\nSecond paragraph here.\n\nThird paragraph here.";
+        for parent_offset in [0, 100] {
+            let node = TextNode::builder()
+                .chunk(text.to_string())
+                .offset(parent_offset)
+                .build()
+                .unwrap();
+            let offsets: Vec<_> = ChunkText::from_max_characters(25)
+                .transform_node(node)
+                .await
+                .map_ok(|node| node.offset)
+                .try_collect()
+                .await
+                .unwrap();
+            assert_eq!(offsets, [0, 23, 47].map(|offset| parent_offset + offset));
+        }
     }
 
     #[tokio::test]
@@ -269,7 +297,7 @@ mod test {
             assert_eq!(output.sparse_vectors, node.sparse_vectors);
             assert_eq!(output.embed_mode, node.embed_mode);
             assert_eq!(output.original_size, node.original_size);
-            assert_eq!(output.offset, node.offset);
+            assert!(output.offset >= node.offset);
             assert_eq!(output.parent_id, parent);
             assert!(!output.chunk.is_empty());
         }
