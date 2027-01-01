@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798810741651,
+  "lastUpdate": 1798811245254,
   "repoUrl": "https://github.com/bosun-ai/swiftide",
   "entries": {
     "Rust Benchmark": [
@@ -43193,6 +43193,108 @@ window.BENCHMARK_DATA = {
             "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
             "value": 2096634,
             "range": "± 13565",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "mail@timonv.nl",
+            "name": "Timon Vonk",
+            "username": "timonv"
+          },
+          "committer": {
+            "email": "mail@timonv.nl",
+            "name": "Timon Vonk",
+            "username": "timonv"
+          },
+          "distinct": true,
+          "id": "b8f83d0b6c145ede1c6e5f4e78fdbee82073c72b",
+          "message": "feat(openai): let clients send tools without strict schemas\n\nClaude, reached through an OpenAI-compatible gateway, limits strict schemas\nover all tools of a request together and refuses the request beyond them.\n`Options::tool_strict(false)` sends the tools as non-strict and leaves\noptional arguments optional. Strict stays the default.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T14:34:54+01:00",
+          "tree_id": "f212fb77468325c315e2e1c9c469a513baf68f5a",
+          "url": "https://github.com/bosun-ai/swiftide/commit/b8f83d0b6c145ede1c6e5f4e78fdbee82073c72b"
+        },
+        "date": 1798811241949,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "load_files_1",
+            "value": 24552,
+            "range": "± 302",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "load_files_10",
+            "value": 70955,
+            "range": "± 379",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache_warm/redis",
+            "value": 1620606,
+            "range": "± 46321",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache_warm/redb",
+            "value": 344743,
+            "range": "± 9212",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/8",
+            "value": 2044,
+            "range": "± 1467",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/32",
+            "value": 7469,
+            "range": "± 5875",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/128",
+            "value": 29434,
+            "range": "± 20997",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/2",
+            "value": 4164780,
+            "range": "± 19759",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/2",
+            "value": 2093134,
+            "range": "± 8090",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/8",
+            "value": 16681743,
+            "range": "± 76534",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/8",
+            "value": 2102977,
+            "range": "± 4671",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/32",
+            "value": 66589660,
+            "range": "± 269935",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
+            "value": 2130550,
+            "range": "± 4319",
             "unit": "ns/iter"
           }
         ]
