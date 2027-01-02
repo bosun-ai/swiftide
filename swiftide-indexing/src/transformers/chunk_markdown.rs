@@ -118,20 +118,28 @@ impl ChunkerTransformer for ChunkMarkdown {
 
     #[tracing::instrument(skip_all)]
     async fn transform_node(&self, node: TextNode) -> IndexingStream<String> {
-        let chunks = self
+        let parent_offset = node.offset;
+        let (offsets, chunks): (Vec<usize>, Vec<String>) = self
             .chunker
-            .chunks(&node.chunk)
-            .filter_map(|chunk| {
+            .chunk_indices(&node.chunk)
+            .filter_map(|(offset, chunk)| {
                 let trim = chunk.trim();
                 if trim.is_empty() || trim.len() < self.min_size() {
                     None
                 } else {
-                    Some(chunk.to_string())
+                    Some((parent_offset + offset, chunk.to_string()))
                 }
             })
-            .collect::<Vec<String>>();
+            .unzip();
 
-        IndexingStream::iter(node.into_chunks(chunks).map(Ok))
+        IndexingStream::iter(
+            node.into_chunks(chunks)
+                .zip(offsets)
+                .map(|(mut chunk_node, offset)| {
+                    chunk_node.offset = offset;
+                    Ok(chunk_node)
+                }),
+        )
     }
 
     fn concurrency(&self) -> Option<usize> {
@@ -178,6 +186,26 @@ mod test {
             ]
             .repeat(64)
         );
+    }
+
+    #[tokio::test]
+    async fn chunk_offsets_are_byte_positions_in_source() {
+        let text = "First paragraph here.\n\nSecond paragraph here.\n\nThird paragraph here.";
+        for parent_offset in [0, 100] {
+            let node = TextNode::builder()
+                .chunk(text.to_string())
+                .offset(parent_offset)
+                .build()
+                .unwrap();
+            let offsets: Vec<_> = ChunkMarkdown::from_max_characters(25)
+                .transform_node(node)
+                .await
+                .map_ok(|node| node.offset)
+                .try_collect()
+                .await
+                .unwrap();
+            assert_eq!(offsets, [0, 23, 47].map(|offset| parent_offset + offset));
+        }
     }
 
     #[tokio::test]
@@ -255,6 +283,7 @@ mod test {
         for output in &outputs {
             let expected = TextNode::build_from_other(&source)
                 .chunk(output.chunk.clone())
+                .offset(9 + MARKDOWN.find(&output.chunk).unwrap())
                 .build()
                 .unwrap();
             assert_eq!(output, &expected);
