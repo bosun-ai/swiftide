@@ -71,7 +71,13 @@ impl GenAiMetrics {
             first: seconds("gen_ai.client.inference.time_to_first_chunk"),
             input: tokens("gen_ai.client.inference.operation.input_tokens"),
             output: tokens("gen_ai.client.inference.operation.output_tokens"),
-            mcp: seconds("mcp.client.operation.duration"),
+            mcp: meter
+                .f64_histogram("mcp.client.operation.duration")
+                .with_unit("s")
+                .with_boundaries(vec![
+                    0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1., 2., 5., 10., 30., 60., 120., 300.,
+                ])
+                .build(),
             usage: [
                 "gen_ai.client.inference.usage.input_tokens",
                 "gen_ai.client.inference.usage.output_tokens",
@@ -226,12 +232,7 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for GenAiMetrics {
             if span.name() == "tool" {
                 self.tool.record(elapsed, labels);
             }
-            labels.retain(|label| {
-                !matches!(
-                    label.key.as_str(),
-                    "gen_ai.operation.name" | "gen_ai.agent.name"
-                )
-            });
+            labels.retain(|label| label.key.as_str() != "gen_ai.agent.name");
             self.mcp.record(elapsed, labels);
             return;
         }
