@@ -3664,7 +3664,6 @@ name = "docs-qa"
 version = "0.35.1"
 dependencies = [
  "anyhow",
- "async-trait",
  "clap",
  "dotenvy",
  "futures-util",
