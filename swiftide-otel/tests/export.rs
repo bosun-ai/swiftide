@@ -542,6 +542,57 @@ fn one_mcp_tool_execution_contributes_once_to_both_durations() {
 }
 
 #[test]
+fn mcp_duration_follows_the_mcp_convention() {
+    use opentelemetry_sdk::metrics::data::{
+        AggregatedMetrics, MetricData, ResourceMetrics, ScopeMetrics,
+    };
+    let metrics = InMemoryMetricExporter::default();
+    let meters = SdkMeterProvider::builder()
+        .with_periodic_exporter(metrics.clone())
+        .build();
+    let subscriber = tracing_subscriber::registry().with(GenAiMetrics::new(&meters.meter("test")));
+    tracing::subscriber::with_default(subscriber, || {
+        drop(
+            tracing::info_span!(target: "swiftide::gen_ai", "tool", gen_ai.operation.name = "execute_tool",
+            gen_ai.agent.name = "billing", gen_ai.tool.name = "invoice", mcp.method.name = "tools/call"),
+        );
+        drop(
+            tracing::info_span!(target: "swiftide::gen_ai", "mcp", mcp.method.name = "tools/list"),
+        );
+    });
+    meters.force_flush().unwrap();
+    let data = metrics.get_finished_metrics().unwrap();
+    let metric = data
+        .iter()
+        .flat_map(ResourceMetrics::scope_metrics)
+        .flat_map(ScopeMetrics::metrics)
+        .find(|m| m.name() == "mcp.client.operation.duration")
+        .unwrap();
+    let AggregatedMetrics::F64(MetricData::Histogram(histogram)) = metric.data() else {
+        panic!("expected duration histogram")
+    };
+    assert_eq!(histogram.data_points().count(), 2);
+    for point in histogram.data_points() {
+        let value = |key: &str| {
+            point
+                .attributes()
+                .find(|a| a.key.as_str() == key)
+                .map(|a| a.value.to_string())
+        };
+        let operation =
+            (value("mcp.method.name").as_deref() == Some("tools/call")).then_some("execute_tool");
+        assert_eq!(value("gen_ai.operation.name").as_deref(), operation);
+        assert_eq!(value("gen_ai.agent.name"), None);
+        assert_eq!(
+            point.bounds().collect::<Vec<_>>(),
+            [
+                0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1., 2., 5., 10., 30., 60., 120., 300.
+            ]
+        );
+    }
+}
+
+#[test]
 fn log_records_respect_explicit_contextual_and_absent_parents() {
     use opentelemetry::trace::TraceContextExt as _;
     use tracing_opentelemetry::OpenTelemetrySpanExt as _;
