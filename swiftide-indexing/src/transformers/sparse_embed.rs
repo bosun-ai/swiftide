@@ -1,7 +1,7 @@
 //! Generic embedding transformer
-use std::{collections::VecDeque, sync::Arc};
+use std::sync::Arc;
 
-use anyhow::bail;
+use super::embedding_batch::EmbeddingBatch;
 use async_trait::async_trait;
 use swiftide_core::{
     BatchableTransformer, SparseEmbeddingModel, WithBatchIndexingDefaults, WithIndexingDefaults,
@@ -88,48 +88,15 @@ impl BatchableTransformer for SparseEmbed {
     ///
     /// If the embedding process fails, the function returns a stream with the error.
     #[tracing::instrument(skip_all, name = "transformers.embed")]
-    async fn batch_transform(&self, mut nodes: Vec<TextNode>) -> IndexingStream<String> {
+    async fn batch_transform(&self, nodes: Vec<TextNode>) -> IndexingStream<String> {
         // TODO: We should drop chunks that go over the token limit of the SparseEmbedModel
 
-        // EmbeddedFields grouped by node stored in order of processed nodes.
-        let mut embeddings_keys_groups = VecDeque::with_capacity(nodes.len());
-        // SparseEmbeddable data of every node stored in order of processed nodes.
-        let embeddables_data = nodes
-            .iter_mut()
-            .fold(Vec::new(), |mut embeddables_data, node| {
-                let embeddables = node.as_embeddables();
-                let mut embeddables_keys = Vec::with_capacity(embeddables.len());
-                for (embeddable_key, embeddable_data) in embeddables {
-                    embeddables_keys.push(embeddable_key);
-                    embeddables_data.push(embeddable_data);
-                }
-                embeddings_keys_groups.push_back(embeddables_keys);
-                embeddables_data
-            });
-
-        // SparseEmbeddings vectors of every node stored in order of processed nodes.
-        let mut embeddings = match self.embed_model.sparse_embed(embeddables_data).await {
-            Ok(embeddngs) => VecDeque::from(embeddngs),
-            Err(err) => return IndexingStream::iter(vec![Err(err.into())]),
+        let (batch, inputs) = EmbeddingBatch::prepare(nodes);
+        let embeddings = match self.embed_model.sparse_embed(inputs).await {
+            Ok(embeddings) => embeddings,
+            Err(err) => return IndexingStream::iter([Err(err.into())]),
         };
-
-        // Iterator of nodes with embeddings vectors map.
-        let nodes_iter = nodes.into_iter().map(move |mut node| {
-            let Some(embedding_keys) = embeddings_keys_groups.pop_front() else {
-                bail!("Missing embedding data");
-            };
-            node.sparse_vectors = embedding_keys
-                .into_iter()
-                .map(|embedded_field| {
-                    embeddings
-                        .pop_front()
-                        .map(|embedding| (embedded_field, embedding))
-                })
-                .collect();
-            Ok(node)
-        });
-
-        IndexingStream::iter(nodes_iter)
+        batch.attach(embeddings, |node, vectors| node.sparse_vectors = vectors)
     }
 
     fn concurrency(&self) -> Option<usize> {

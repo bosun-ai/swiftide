@@ -32,7 +32,7 @@
 //! ```
 use std::{
     borrow::Cow,
-    sync::{LazyLock, RwLock},
+    sync::{Arc, LazyLock, RwLock},
 };
 
 use anyhow::{Context as _, Result};
@@ -53,11 +53,43 @@ pub struct Prompt {
 enum TemplateRef {
     OneOff(Cow<'static, str>),
     Tera(Cow<'static, str>),
+    Compiled {
+        source: &'static str,
+        engine: Arc<Tera>,
+    },
 }
 
 pub static SWIFTIDE_TERA: LazyLock<RwLock<Tera>> = LazyLock::new(|| RwLock::new(Tera::default()));
 
+const TEMPLATE_NAME: &str = "__tera_one_off";
+
 impl Prompt {
+    /// Name supplied to [`Prompt::from_compiled_template`]. Inline templates have no name.
+    #[must_use]
+    pub fn template_name(&self) -> Option<&str> {
+        match &self.template_ref {
+            TemplateRef::Tera(name) => Some(name),
+            _ => None,
+        }
+    }
+
+    /// Compile a transformer template once for reuse across cloned prompts.
+    /// Invalid templates still report errors when rendered with context.
+    #[doc(hidden)]
+    pub fn from_static_template(source: &'static str) -> Self {
+        let mut engine = Tera::default();
+        if engine.add_raw_template(TEMPLATE_NAME, source).is_err() {
+            return Self::from(source);
+        }
+        Self {
+            template_ref: TemplateRef::Compiled {
+                source,
+                engine: Arc::new(engine),
+            },
+            context: None,
+        }
+    }
+
     /// Extend the swiftide repository with another Tera instance.
     ///
     /// You can use this to add your own templates, functions and partials.
@@ -142,6 +174,12 @@ impl Prompt {
                 tera::Tera::one_off(template.as_ref(), &context, false)
                     .context("Failed to render one-off template")
             }
+            TemplateRef::Compiled { source, .. } if self.context.is_none() => {
+                Ok((*source).to_owned())
+            }
+            TemplateRef::Compiled { engine, .. } => engine
+                .render(TEMPLATE_NAME, &context)
+                .context("Failed to render one-off template"),
             TemplateRef::Tera(template) => SWIFTIDE_TERA
                 .read()
                 .unwrap()
@@ -251,5 +289,37 @@ mod test {
         let prompt = Prompt::from("hello {{world}}");
 
         assert_eq!(prompt.render().unwrap(), "hello {{world}}");
+    }
+}
+
+#[cfg(test)]
+mod compiled_prompts {
+    use super::Prompt;
+
+    #[test]
+    fn clones_share_only_the_template() {
+        let source = "answer {{ value }}";
+        let prompt = Prompt::from_static_template(source);
+        assert_eq!(prompt.render().unwrap(), source);
+        for value in ["<first>", "café", "&"] {
+            let actual = prompt
+                .clone()
+                .with_context_value("value", value)
+                .render()
+                .unwrap();
+            let expected = Prompt::from(source)
+                .with_context_value("value", value)
+                .render()
+                .unwrap();
+            assert_eq!(actual, expected);
+        }
+        assert!(prompt.with_context_value("other", 1).render().is_err());
+    }
+
+    #[test]
+    fn malformed_templates_still_fail_at_render_time() {
+        let prompt = Prompt::from_static_template("{{");
+        assert_eq!(prompt.render().unwrap(), "{{");
+        assert!(prompt.with_context_value("key", 1).render().is_err());
     }
 }

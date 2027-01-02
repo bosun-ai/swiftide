@@ -267,6 +267,8 @@ impl AwsBedrock {
         S: Serialize + ?Sized,
     {
         if let Some(usage) = usage {
+            #[cfg(feature = "otel")]
+            swiftide_otel::telemetry::record_usage(usage);
             self.report_usage(model, usage).await?;
         }
 
@@ -569,6 +571,35 @@ fn error_chain_message(error: &(dyn std::error::Error + 'static)) -> String {
 }
 
 fn inference_config_from_options(options: &Options) -> Option<InferenceConfiguration> {
+    #[cfg(feature = "otel")]
+    {
+        let span = tracing::Span::current();
+        span.record("gen_ai.request.max_tokens", options.max_tokens)
+            .record("gen_ai.request.temperature", options.temperature)
+            .record("gen_ai.request.top_p", options.top_p)
+            .record(
+                "gen_ai.request.reasoning.level",
+                options.reasoning_effort.map(ReasoningEffort::as_str),
+            );
+        if let Some(fields) = options
+            .additional_model_request_fields
+            .as_ref()
+            .and_then(Document::as_object)
+        {
+            for (key, field) in [
+                ("top_k", "gen_ai.request.top_k"),
+                ("seed", "gen_ai.request.seed"),
+            ] {
+                if let Some(value) = fields
+                    .get(key)
+                    .and_then(Document::as_number)
+                    .and_then(|n| i64::try_from(*n).ok())
+                {
+                    span.record(field, value);
+                }
+            }
+        }
+    }
     let mut builder = InferenceConfiguration::builder();
     let mut has_any_value = false;
 
@@ -776,8 +807,8 @@ fn truncate_data_url(url: &str) -> Option<String> {
         return None;
     }
 
-    let preview = &data[..MAX_DATA_PREVIEW];
-    let truncated = data.len() - MAX_DATA_PREVIEW;
+    let preview = &data[..data.floor_char_boundary(MAX_DATA_PREVIEW)];
+    let truncated = data[preview.len()..].chars().count();
 
     Some(format!(
         "{prefix},{preview}...[truncated {truncated} chars]"
@@ -1269,5 +1300,14 @@ mod tests {
             stream_internal,
             LanguageModelError::TransientError(_)
         ));
+    }
+
+    #[cfg(feature = "langfuse")]
+    #[test]
+    fn truncate_data_url_handles_multibyte_data() {
+        let url = format!("data:text/plain,a{}", "é".repeat(20));
+        let expected = format!("data:text/plain,a{}...[truncated 5 chars]", "é".repeat(15));
+
+        assert_eq!(super::truncate_data_url(&url), Some(expected));
     }
 }

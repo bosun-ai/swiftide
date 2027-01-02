@@ -37,7 +37,7 @@ It shows how to:
   that describe one pull request in several entries back to the model;
 - end with structured output: a `StopWithArgs` tool whose JSON schema is `ReleaseNotes`, read back
   from `StopReason::RequestedByTool`;
-- add tools from an MCP server (`McpToolbox`), and trace everything to Langfuse.
+- add tools from an MCP server (`McpClient`), and trace everything to OpenTelemetry.
 
 ## Prerequisites
 
@@ -48,21 +48,8 @@ It shows how to:
   gets two read-only tools, `get_pull_request` and `get_issue`, to read the pull requests behind
   commits. Without `npx`, a token, or an `origin` remote on GitHub, it says so and continues
   without them.
-- For `--trace`: `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY`, and optionally `LANGFUSE_URL`
-  (default `http://localhost:3000`). A local Langfuse runs in Docker:
-
-  ```sh
-  docker network create langfuse
-  docker run -d --name langfuse-db --network langfuse \
-    -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres postgres:16
-  docker run -d --name langfuse --network langfuse -p 3000:3000 \
-    -e DATABASE_URL=postgresql://postgres:postgres@langfuse-db:5432/postgres \
-    -e NEXTAUTH_SECRET=secret -e SALT=salt -e NEXTAUTH_URL=http://localhost:3000 \
-    -e LANGFUSE_INIT_ORG_ID=local -e LANGFUSE_INIT_PROJECT_ID=release-notes \
-    -e LANGFUSE_INIT_PROJECT_PUBLIC_KEY="$LANGFUSE_PUBLIC_KEY" \
-    -e LANGFUSE_INIT_PROJECT_SECRET_KEY="$LANGFUSE_SECRET_KEY" \
-    langfuse/langfuse:2
-  ```
+- For `--trace`, start an [OpenTelemetry collector](../observability/README.md)
+  and set `OTEL_EXPORTER_OTLP_ENDPOINT` to its HTTP endpoint.
 
 Environment variables are also read from `./.env`, or from the file given with `--env-file`.
 
@@ -98,7 +85,7 @@ and asks again. An empty answer stops without writing anything.
 | `--version <next>` | proposed by the agent | The version being released. |
 | `--output <file>` | `RELEASE_NOTES.md` | File the notes are prepended to, relative to the repository root (also when `--repo` is a subdirectory). |
 | `--mcp` | off | Read pull requests through the GitHub MCP server. |
-| `--trace` | off | Send traces to Langfuse. |
+| `--trace` | off | Send traces to OpenTelemetry. |
 | `--model <name>` | `gpt-5.4` | Model served by `OPENAI_BASE_URL`, also `OPENAI_MODEL`. |
 | `--responses-api` | off | Use the `OpenAI` Responses API instead of chat completions. |
 | `--env-file <path>` | `./.env` | Load environment variables from this file. |
@@ -121,7 +108,7 @@ Logs go to stderr at `warn`; set `RUST_LOG` to change that.
 | `src/draft.rs` | Decoding a streamed, JSON-encoded tool argument. |
 | `src/notes.rs` | `ReleaseNotes`, the structured result. |
 | `src/mcp.rs` | The GitHub MCP toolbox. |
-| `src/telemetry.rs` | Logging and Langfuse. |
+| `src/telemetry.rs` | Logging and OpenTelemetry. |
 
 ## Anchors
 
@@ -139,8 +126,7 @@ The documentation includes these regions of the source:
 | `stop_schema` | `src/notes.rs` | `ReleaseNotes` and its `StopWithArgs` tool. |
 | `render` | `src/notes.rs` | Printing the structured result. |
 | `approval` | `src/session.rs` | Handling `FeedbackRequired`, approving or refusing, resuming, and only reporting success when the approved write succeeded. |
-| `mcp` | `src/mcp.rs` | Starting an MCP server and adding a whitelisted `McpToolbox`. |
-| `langfuse` | `src/telemetry.rs` | The Langfuse tracing layer. |
+| `mcp` | `src/mcp.rs` | Starting an MCP server and adding a whitelisted `McpClient`. |
 
 ## Notes
 
@@ -153,7 +139,6 @@ The documentation includes these regions of the source:
   carry the pull request descriptions). The revise round, stopping without a write, the nudge
   after an empty turn, giving up after a second one and the step-limit check are covered by
   scripted tests (`cargo test -p release-notes-agent`).
-- `--trace` was not run against a live Langfuse for this build; no server was reachable.
 - `--responses-api` is off by default. Against the gateway used for OUTPUT.md it fails: the
   gateway streams Responses events with `"output": null`, which `async-openai` cannot parse. Use it
   with `OpenAI` itself.
@@ -164,6 +149,4 @@ The documentation includes these regions of the source:
   nudge at the limit.
 - `ScopedExecutor`/`LocalExecutor` set the working directory; they do not sandbox. Absolute paths
   and `..` would still escape, which is why tool arguments are parsed into `RepoPath` first.
-- Swiftide registers MCP tools as `<server>:<tool>`, which `OpenAI` rejects, so `src/mcp.rs`
-  renames them (`github-mcp-server_get_pull_request`).
 - The GitHub MCP server has no tool to create releases; this example only reads pull requests.

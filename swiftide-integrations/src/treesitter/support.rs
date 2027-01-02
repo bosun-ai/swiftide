@@ -19,7 +19,7 @@ pub(super) trait LanguageSupport: Debug + Sync {
     }
 
     fn split_ranges(&self, code: &str, splitter: &CodeSplitter) -> Result<Vec<Range<usize>>> {
-        Ok(splitter.split_tree(&self.syntax().tree(code)?, code.len()))
+        Ok(splitter.split_tree(&self.syntax().tree(code)?, code))
     }
 
     /// Indexers can retain document context here, before chunks become independent nodes.

@@ -1,3 +1,4 @@
+#![allow(deprecated, reason = "Exercise legacy Langfuse compatibility")]
 use std::sync::{Arc, Mutex};
 
 use reqwest::Client;
@@ -9,6 +10,35 @@ use wiremock::{
     Mock, MockServer, ResponseTemplate,
     matchers::{method, path},
 };
+
+#[tokio::test]
+async fn rejection_logs_omit_server_details_that_can_echo_event_contents() {
+    let server = MockServer::start().await;
+    let response = serde_json::json!({
+        "successes": [],
+        "errors": [{"id": "", "status": 400, "message": "secret-input", "error": "secret-output"}]
+    });
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(207).set_body_json(response))
+        .mount(&server)
+        .await;
+    let manager = LangfuseBatchManager::new(Configuration {
+        base_path: server.uri(),
+        ..Default::default()
+    });
+    manager.add_event(Default::default()).await;
+
+    let (reader, writer) = std::io::pipe().unwrap();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(Mutex::new(writer))
+        .finish();
+    let guard = tracing::subscriber::set_default(subscriber);
+    assert!(manager.flush().await.is_err());
+    drop(guard);
+    let logs = std::io::read_to_string(reader).unwrap();
+    assert!(logs.contains("Langfuse rejected events"));
+    assert!(!logs.contains("secret-"));
+}
 
 #[test_log::test(tokio::test)]
 async fn integration_tracing_layer_sends_to_langfuse() {

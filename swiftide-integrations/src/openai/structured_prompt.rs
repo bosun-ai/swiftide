@@ -15,7 +15,6 @@ use swiftide_core::{
     DynStructuredPrompt,
     chat_completion::{Usage, errors::LanguageModelError},
     prompt::Prompt,
-    util::debug_long_utf8,
 };
 
 use async_openai::types::responses::{OutputItem, OutputMessageContent, Response};
@@ -65,99 +64,104 @@ impl<
         prompt: Prompt,
         schema: Schema,
     ) -> Result<serde_json::Value, LanguageModelError> {
-        if self.is_responses_api_enabled() {
-            return self
-                .structured_prompt_via_responses_api(prompt, schema)
-                .await;
-        }
-
-        // Retrieve the model from the default options, returning an error if not set.
-        let model = self
-            .default_options
-            .prompt_model
-            .as_ref()
-            .ok_or_else(|| LanguageModelError::PermanentError("Model not set".into()))?;
-
-        let schema_value =
-            serde_json::to_value(&schema).context("Failed to get schema as value")?;
-        let response_format = ResponseFormat::JsonSchema {
-            json_schema: ResponseFormatJsonSchema {
-                description: None,
-                name: "structured_prompt".into(),
-                schema: schema_value,
-                strict: Some(true),
-            },
-        };
-
-        // Build the request to be sent to the OpenAI API.
-        let request = self
-            .chat_completion_request_defaults()
-            .model(model)
-            .response_format(response_format)
-            .messages(vec![
-                ChatCompletionRequestUserMessageArgs::default()
-                    .content(prompt.render()?)
-                    .build()
-                    .map_err(LanguageModelError::permanent)?
-                    .into(),
-            ])
-            .build()
-            .map_err(LanguageModelError::permanent)?;
-
-        // Log the request for debugging purposes.
-        tracing::trace!(
-            model = &model,
-            messages = debug_long_utf8(
-                serde_json::to_string_pretty(&request.messages.last())
-                    .map_err(LanguageModelError::permanent)?,
-                100
-            ),
-            "[StructuredPrompt] Request to openai"
+        #[cfg(feature = "otel")]
+        let span = swiftide_otel::telemetry::model_span(
+            super::provider_name::<C>(),
+            self.default_options.request_model(),
+            None,
+            false,
         );
+        #[cfg(feature = "otel")]
+        span.record("gen_ai.prompt.name", prompt.template_name());
+        let call = async {
+            if self.is_responses_api_enabled() {
+                return self
+                    .structured_prompt_via_responses_api(prompt, schema)
+                    .await;
+            }
 
-        // Send the request to the OpenAI API and await the response.
-        let body = request_body_with_extra_body(&request, &self.default_options.extra_body)?;
-        let response: CreateChatCompletionResponse = self
-            .client
-            .chat()
-            .create_byot(body)
-            .await
-            .map_err(openai_error_to_language_model_error)?;
+            // Retrieve the model from the default options, returning an error if not set.
+            let model = self
+                .default_options
+                .prompt_model
+                .as_ref()
+                .ok_or_else(|| LanguageModelError::PermanentError("Model not set".into()))?;
 
-        let usage = response.usage.as_ref().map(Usage::from);
+            let schema_value =
+                serde_json::to_value(&schema).context("Failed to get schema as value")?;
+            let response_format = ResponseFormat::JsonSchema {
+                json_schema: ResponseFormatJsonSchema {
+                    description: None,
+                    name: "structured_prompt".into(),
+                    schema: schema_value,
+                    strict: Some(true),
+                },
+            };
 
-        self.track_completion(model, usage.as_ref(), Some(&request), Some(&response));
+            // Build the request to be sent to the OpenAI API.
+            let request = self
+                .chat_completion_request_defaults()
+                .model(model)
+                .response_format(response_format)
+                .messages(vec![
+                    ChatCompletionRequestUserMessageArgs::default()
+                        .content(prompt.render()?)
+                        .build()
+                        .map_err(LanguageModelError::permanent)?
+                        .into(),
+                ])
+                .build()
+                .map_err(LanguageModelError::permanent)?;
 
-        let message = match response.choices.first() {
-            Some(choice) => match (
-                choice.message.content.as_deref(),
-                choice.message.refusal.as_deref(),
-            ) {
-                (Some(content), _) if !content.is_empty() => content.to_owned(),
-                (_, Some(refusal)) if !refusal.is_empty() => {
-                    return Err(LanguageModelError::PermanentError(
-                        format!("Model refused request: {refusal}").into(),
-                    ));
-                }
-                (Some(content), _) => content.to_owned(),
-                _ => {
+            // Send the request to the OpenAI API and await the response.
+            let body = request_body_with_extra_body(&request, &self.default_options.extra_body)?;
+            let response: CreateChatCompletionResponse = self
+                .client
+                .chat()
+                .create_byot(body)
+                .await
+                .map_err(openai_error_to_language_model_error)?;
+            #[cfg(feature = "otel")]
+            super::record_response(&response);
+
+            let usage = response.usage.as_ref().map(Usage::from);
+
+            self.track_completion(model, usage.as_ref(), Some(&request), Some(&response));
+
+            let message = match response.choices.first() {
+                Some(choice) => match (
+                    choice.message.content.as_deref(),
+                    choice.message.refusal.as_deref(),
+                ) {
+                    (Some(content), _) if !content.is_empty() => content.to_owned(),
+                    (_, Some(refusal)) if !refusal.is_empty() => {
+                        return Err(LanguageModelError::PermanentError(
+                            format!("Model refused request: {refusal}").into(),
+                        ));
+                    }
+                    (Some(content), _) => content.to_owned(),
+                    _ => {
+                        return Err(LanguageModelError::PermanentError(
+                            "Expected content in response".into(),
+                        ));
+                    }
+                },
+                None => {
                     return Err(LanguageModelError::PermanentError(
                         "Expected content in response".into(),
                     ));
                 }
-            },
-            None => {
-                return Err(LanguageModelError::PermanentError(
-                    "Expected content in response".into(),
-                ));
-            }
+            };
+
+            let parsed = serde_json::from_str(&message)
+                .with_context(|| format!("Failed to parse response\n {message}"))?;
+
+            // Extract and return the content of the response, returning an error if not found.
+            Ok(parsed)
         };
-
-        let parsed = serde_json::from_str(&message)
-            .with_context(|| format!("Failed to parse response\n {message}"))?;
-
-        // Extract and return the content of the response, returning an error if not found.
-        Ok(parsed)
+        #[cfg(feature = "otel")]
+        let call = swiftide_otel::telemetry::request(span, call);
+        call.await
     }
 }
 

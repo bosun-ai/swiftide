@@ -1,4 +1,8 @@
 #![allow(dead_code)]
+mod tool_execution;
+#[cfg(feature = "otel")]
+mod usage;
+
 use crate::{
     default_context::DefaultContext,
     duplicate_tools::{DuplicateTools, Resolution},
@@ -12,19 +16,16 @@ use crate::{
     tools::{arg_preprocessor::ArgPreprocessor, control::Stop},
 };
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
-    hash::{DefaultHasher, Hash as _, Hasher as _},
+    collections::{HashSet, VecDeque},
     sync::Arc,
 };
+use tool_execution::{Resume, ToolExecution};
 
 use derive_builder::Builder;
 use futures_util::stream::StreamExt;
 use swiftide_core::{
     AgentContext, ToolBox,
-    chat_completion::{
-        ChatCompletion, ChatCompletionRequest, ChatMessage, Tool, ToolCall, ToolOutput,
-        errors::ToolError,
-    },
+    chat_completion::{ChatCompletion, ChatCompletionRequest, ChatMessage, Tool},
     prompt::Prompt,
 };
 use tracing::{Instrument, debug};
@@ -122,11 +123,6 @@ pub struct Agent {
     #[builder(private, default)]
     pub(crate) clear_default_tools: bool,
 
-    /// Internally tracks the amount of times a tool has been retried. The key is a hash based on
-    /// the name and args of the tool.
-    #[builder(private, default)]
-    pub(crate) tool_retries_counter: HashMap<u64, usize>,
-
     /// The name of the agent; optional
     #[builder(default = "unnamed_agent".into(), setter(into))]
     pub(crate) name: String,
@@ -134,6 +130,15 @@ pub struct Agent {
     /// User messages waiting for any pending tool calls to complete.
     #[builder(private, default)]
     pub(crate) pending_user_messages: VecDeque<String>,
+
+    #[builder(setter(skip))]
+    execution: ToolExecution,
+    #[cfg(feature = "otel")]
+    #[builder(setter(skip))]
+    approval_link: Option<swiftide_otel::InvocationLink>,
+    #[cfg(feature = "otel")]
+    #[builder(setter(skip))]
+    invocation_usage: usage::InvocationUsage,
 }
 
 impl Clone for Agent {
@@ -149,11 +154,15 @@ impl Clone for Agent {
             state: self.state.clone(),
             limit: self.limit,
             tool_retry_limit: self.tool_retry_limit,
-            tool_retries_counter: HashMap::new(),
             streaming: self.streaming,
             name: self.name.clone(),
             clear_default_tools: self.clear_default_tools,
             pending_user_messages: VecDeque::new(),
+            execution: ToolExecution::default(),
+            #[cfg(feature = "otel")]
+            approval_link: None,
+            #[cfg(feature = "otel")]
+            invocation_usage: usage::InvocationUsage::default(),
         }
     }
 }
@@ -263,8 +272,9 @@ impl AgentBuilder {
     /// Add a hook that runs after each tool. The `Result<ToolOutput, ToolError>` is provided
     /// as mut, so the tool output can be fully modified.
     ///
-    /// The `ToolOutput` also references the original `ToolCall`, allowing you to match at runtime
-    /// what tool to interact with.
+    /// If a hook replaces a completed result with `FeedbackRequired`, the same agent
+    /// waits for feedback and records the decision without repeating the action.
+    /// Use [`crate::tools::control::ApprovalRequired`] to require approval before execution.
     pub fn after_tool(&mut self, hook: impl AfterToolFn + 'static) -> &mut Self {
         self.add_hook(Hook::AfterTool(Box::new(hook)))
     }
@@ -374,12 +384,11 @@ impl Agent {
     /// # Errors
     ///
     /// Errors if anything goes wrong, see `AgentError` for more details.
-    #[tracing::instrument(skip_all, name = "agent.query", err)]
+    #[cfg_attr(
+        not(feature = "otel"),
+        tracing::instrument(skip_all, name = "agent.query", err)
+    )]
     pub async fn query(&mut self, query: impl Into<Prompt>) -> Result<(), AgentError> {
-        let query = query
-            .into()
-            .render()
-            .map_err(AgentError::FailedToRenderPrompt)?;
         self.run_agent(Some(query), false).await
     }
 
@@ -403,18 +412,26 @@ impl Agent {
     /// # Errors
     ///
     /// Errors if anything goes wrong, see `AgentError` for more details.
-    #[tracing::instrument(skip_all, name = "agent.query_once", err)]
+    #[cfg_attr(
+        not(feature = "otel"),
+        tracing::instrument(skip_all, name = "agent.query_once", err)
+    )]
     pub async fn query_once(&mut self, query: impl Into<Prompt>) -> Result<(), AgentError> {
         self.run_agent(Some(query), true).await
     }
 
-    /// Run the agent with without user message. The agent will loop completions, make tool calls,
-    /// until no new messages are available.
+    /// Run the agent without a new user message until no new messages are available.
+    ///
+    /// If a run is cancelled while tools are running, retry on the same agent to
+    /// collect their results. Reconstructing an agent from history cannot recover running tasks.
     ///
     /// # Errors
     ///
     /// Errors if anything goes wrong, see `AgentError` for more details.
-    #[tracing::instrument(skip_all, name = "agent.run", err)]
+    #[cfg_attr(
+        not(feature = "otel"),
+        tracing::instrument(skip_all, name = "agent.run", err)
+    )]
     pub async fn run(&mut self) -> Result<(), AgentError> {
         self.run_agent(None::<Prompt>, false).await
     }
@@ -425,7 +442,10 @@ impl Agent {
     /// # Errors
     ///
     /// Errors if anything goes wrong, see `AgentError` for more details.
-    #[tracing::instrument(skip_all, name = "agent.run_once", err)]
+    #[cfg_attr(
+        not(feature = "otel"),
+        tracing::instrument(skip_all, name = "agent.run_once", err)
+    )]
     pub async fn run_once(&mut self) -> Result<(), AgentError> {
         self.run_agent(None::<Prompt>, true).await
     }
@@ -443,7 +463,63 @@ impl Agent {
             .map_err(AgentError::MessageHistoryError)
     }
 
+    #[cfg_attr(feature="otel",tracing::instrument(
+        target = "swiftide::gen_ai",
+        skip_all,
+        name = "invoke_agent",
+        fields(
+            otel.name = %format_args!("invoke_agent {}", self.name()),
+            gen_ai.operation.name = "invoke_agent",
+            gen_ai.agent.name = self.name(),
+            otel.status_code,
+            error.type,
+            gen_ai.usage.input_tokens,
+            gen_ai.usage.output_tokens,
+            swiftide.stop_reason,
+            swiftide.cancelled
+        )
+    ))]
     pub(crate) async fn run_agent(
+        &mut self,
+        maybe_query: Option<impl Into<Prompt>>,
+        just_once: bool,
+    ) -> Result<(), AgentError> {
+        #[cfg(not(feature = "otel"))]
+        {
+            self.run_invocation(maybe_query, just_once).await
+        }
+
+        #[cfg(feature = "otel")]
+        {
+            if let Some(link) = self.approval_link.take() {
+                link.link_to_current();
+            }
+            self.invocation_usage = usage::InvocationUsage::default();
+            let span = tracing::Span::current();
+            let mut agent = scopeguard::guard(self, |agent| {
+                agent.invocation_usage.record(&span);
+                span.record("swiftide.stop_reason", "cancelled")
+                    .record("swiftide.cancelled", true);
+            });
+            let result = agent.run_invocation(maybe_query, just_once).await;
+            let agent = scopeguard::ScopeGuard::into_inner(agent);
+            agent.invocation_usage.record(&span);
+            if result.is_err() {
+                tracing::event!(name: "gen_ai.invoke_agent.exception", target:"swiftide::events", tracing::Level::WARN, exception.type="agent_error");
+                span.record("error.type", "agent_error")
+                    .record("otel.status_code", "ERROR")
+                    .record("swiftide.stop_reason", "error");
+            } else if let Some(reason) = agent.stop_reason() {
+                span.record("swiftide.stop_reason", usage::stop_reason(reason));
+                if reason.is_feedback_required() {
+                    agent.approval_link = swiftide_otel::InvocationLink::current();
+                }
+            }
+            result
+        }
+    }
+
+    async fn run_invocation(
         &mut self,
         maybe_query: Option<impl Into<Prompt>>,
         just_once: bool,
@@ -481,32 +557,32 @@ impl Agent {
             self.pending_user_messages.push_back(query);
         }
 
-        self.invoke_pending_tool_calls().await?;
-
-        if self.has_unfulfilled_tool_calls().await? {
-            tracing::warn!(
-                "Unfulfilled tool calls remain after invocation; agent/tool configuration is invalid"
-            );
-            return Err(AgentError::UnfulfilledToolCalls);
+        match self.resume_tools().await? {
+            Resume::Ready => {}
+            _ if self.pending_user_messages.is_empty() => return Ok(()),
+            Resume::AwaitingFeedback => return Err(AgentError::UnfulfilledToolCalls),
+            Resume::Stopped => {} // A queued query starts its own turn.
         }
 
         self.flush_pending_user_messages().await?;
-
         invoke_hooks!(OnStart, self);
 
         self.state = state::State::Running;
 
-        // Once running, every error out of the loop must stop the agent;
-        // returning early leaves it `Running` and the next call fails with
-        // `AlreadyRunning`.
-        if let Err(err) = self.run_loop(just_once).await {
-            self.stop_with_error(&err).await;
+        // A dropped future never reaches the error handler. Leave the agent
+        // resumable without repeating initialization or overwriting a tool stop.
+        let mut agent = scopeguard::guard(self, |agent| {
+            if agent.is_running() {
+                agent.state = state::State::Stopped(StopReason::Other("Run cancelled".into()));
+            }
+        });
+        if let Err(err) = agent.run_loop(just_once).await {
+            agent.stop_with_error(&err).await;
             tracing::error!(error = ?err, "Agent stopped with error {err}");
             return Err(err);
         }
 
-        // If there are no new messages, ensure we update our state
-        self.stop(StopReason::NoNewMessages).await;
+        agent.stop(StopReason::NoNewMessages).await;
 
         Ok(())
     }
@@ -514,11 +590,12 @@ impl Agent {
     async fn run_loop(&mut self, just_once: bool) -> Result<(), AgentError> {
         let mut loop_counter = 0;
 
-        while let Some(messages) = self
-            .context
-            .next_completion()
-            .await
-            .map_err(AgentError::MessageHistoryError)?
+        while self.is_running()
+            && let Some(messages) = self
+                .context
+                .next_completion()
+                .await
+                .map_err(AgentError::MessageHistoryError)?
         {
             if let Some(limit) = self.limit
                 && loop_counter >= limit
@@ -527,17 +604,13 @@ impl Agent {
                 break;
             }
 
-            let pending = pending_tool_calls(&messages);
-            if !pending.is_empty() {
-                tracing::debug!("Uncompleted tool calls found; invoking tools");
-                self.invoke_tools(&pending).await?;
-                // Move on to the next tick, so that the
+            if self.run_pending_tools(&messages).await? {
                 continue;
             }
 
             self.step(&messages, loop_counter).await?;
 
-            if just_once || self.state.is_stopped() {
+            if just_once {
                 break;
             }
             loop_counter += 1;
@@ -546,23 +619,17 @@ impl Agent {
         Ok(())
     }
 
-    #[tracing::instrument(skip(self, messages), err, fields(otel.name))]
+    #[cfg_attr(feature="otel", tracing::instrument(target="swiftide::gen_ai", skip_all, fields(otel.name=%format_args!("step {step_count}"))))]
+    #[cfg_attr(not(feature = "otel"), tracing::instrument(skip(self, messages), err))]
     async fn step(
         &mut self,
         messages: &[ChatMessage],
         step_count: usize,
     ) -> Result<(), AgentError> {
-        tracing::Span::current().record("otel.name", format!("step-{step_count}"));
-
         debug!(
-            tools = ?self
-                .tools
-                .iter()
-                .map(|t| t.name())
-                .collect::<Vec<_>>()
-                ,
-            "Running completion for agent with {} new messages",
-            messages.len()
+            tools = self.tools.len(),
+            messages = messages.len(),
+            "Running completion"
         );
 
         let mut chat_completion_request = ChatCompletionRequest::builder()
@@ -573,18 +640,6 @@ impl Agent {
 
         invoke_hooks!(BeforeCompletion, self, &mut chat_completion_request);
 
-        debug!(
-            "Calling LLM with the following new messages:\n {}",
-            self.context
-                .current_new_messages()
-                .await
-                .map_err(AgentError::MessageHistoryError)?
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(",\n")
-        );
-
         let mut response = if self.streaming {
             let mut last_response = None;
             let mut stream = self.llm.complete_stream(&chat_completion_request).await;
@@ -594,7 +649,7 @@ impl Agent {
                 invoke_hooks!(OnStream, self, &response);
                 last_response = Some(response);
             }
-            tracing::trace!(?last_response, "Streaming completed");
+            tracing::trace!("Streaming completed");
             last_response.ok_or(AgentError::EmptyStream)
         } else {
             self.llm
@@ -602,6 +657,11 @@ impl Agent {
                 .await
                 .map_err(AgentError::CompletionsFailed)
         }?;
+
+        #[cfg(feature = "otel")]
+        if let Some(tokens) = response.usage.as_ref() {
+            self.invocation_usage.include(tokens);
+        }
 
         // The arg preprocessor helps avoid common llm errors.
         // This must happen as early as possible
@@ -635,141 +695,12 @@ impl Agent {
         }
 
         if let Some(tool_calls) = response.tool_calls {
-            self.invoke_tools(&tool_calls).await?;
+            self.run_tools(&tool_calls).await?;
         }
 
         invoke_hooks!(AfterEach, self);
 
         Ok(())
-    }
-
-    async fn invoke_tools(&mut self, tool_calls: &[ToolCall]) -> Result<(), AgentError> {
-        tracing::debug!("LLM returned tool calls: {:?}", tool_calls);
-
-        let mut handles = vec![];
-        for tool_call in tool_calls {
-            let tool = self.find_tool_by_name(tool_call.name());
-            if tool.is_some() {
-                tracing::info!("Calling tool `{}`", tool_call.name());
-            } else {
-                tracing::warn!("Tool {} not found", tool_call.name());
-            }
-
-            let context: Arc<dyn AgentContext> = Arc::clone(&self.context);
-
-            invoke_hooks!(BeforeTool, self, &tool_call);
-
-            let tool_span =
-                tracing::info_span!("tool", "otel.name" = format!("tool.{}", tool_call.name()),)
-                    .or_current();
-
-            let handle_tool_call = tool_call.clone();
-            let handle = tokio::spawn(
-                async move {
-                    match tool {
-                        Some(tool) => tool.invoke(&*context, &handle_tool_call).await,
-                        None => Err(ToolError::unknown(anyhow::anyhow!(
-                            "Unknown tool '{}'. Use an available tool.",
-                            handle_tool_call.name()
-                        ))),
-                    }
-                }
-                .instrument(tool_span.clone()),
-            );
-
-            handles.push((handle, tool_call, tool_span));
-        }
-
-        let mut terminal_error = None;
-        let mut control_stop = false;
-        for (handle, tool_call, tool_span) in handles {
-            let mut output = handle
-                .await
-                .map_err(|err| AgentError::ToolFailedToJoin(tool_call.name().to_string(), err))?;
-
-            invoke_hooks!(AfterTool, self, &tool_call, &mut output);
-
-            if let Err(error) = output {
-                let failed = ToolOutput::fail(error.to_string());
-                tool_span.in_scope(|| trace_tool_output(tool_call, &failed));
-                let stop = self.tool_calls_over_limit(tool_call);
-                if stop {
-                    tracing::error!(?error, "Tool call failed, retry limit reached: {error}",);
-                } else {
-                    tracing::warn!(
-                        ?error,
-                        tool_call = ?tool_call,
-                        "Tool call failed, retrying",
-                    );
-                }
-                self.add_message(ChatMessage::ToolOutput(tool_call.clone(), failed))
-                    .await?;
-                if stop && terminal_error.is_none() {
-                    // Already dispatched calls must still have their results recorded in order.
-                    terminal_error = Some((tool_call, AgentError::from(error)));
-                }
-                continue;
-            }
-
-            let output = output?;
-            tool_span.in_scope(|| trace_tool_output(tool_call, &output));
-            control_stop |=
-                output.is_stop() || output.is_feedback_required() || output.is_agent_failed();
-            self.handle_control_tools(tool_call, &output).await;
-
-            // Feedback required leaves the tool call open
-            //
-            // It assumes a follow up invocation of the agent will have the feedback approved
-            if !output.is_feedback_required() {
-                self.add_message(ChatMessage::ToolOutput(tool_call.to_owned(), output))
-                    .await?;
-            }
-        }
-
-        // An intentional control stop or feedback suspension takes priority over retry limits.
-        if let Some((tool_call, error)) = terminal_error
-            && !control_stop
-        {
-            self.stop(StopReason::ToolCallsOverLimit(tool_call.to_owned()))
-                .await;
-            return Err(error);
-        }
-
-        Ok(())
-    }
-
-    fn find_tool_by_name(&self, tool_name: &str) -> Option<Box<dyn Tool>> {
-        self.tools
-            .iter()
-            .find(|tool| tool.name() == tool_name)
-            .cloned()
-    }
-
-    // Handle any tool specific output (e.g. stop)
-    async fn handle_control_tools(&mut self, tool_call: &ToolCall, output: &ToolOutput) {
-        match output {
-            ToolOutput::Stop(maybe_message) => {
-                tracing::warn!("Stop tool called, stopping agent");
-                self.stop(StopReason::RequestedByTool(
-                    tool_call.clone(),
-                    maybe_message.clone(),
-                ))
-                .await;
-            }
-            ToolOutput::FeedbackRequired(maybe_payload) => {
-                tracing::warn!("Feedback required, stopping agent");
-                self.stop(StopReason::FeedbackRequired {
-                    tool_call: tool_call.clone(),
-                    payload: maybe_payload.clone(),
-                })
-                .await;
-            }
-            ToolOutput::AgentFailed(output) => {
-                tracing::warn!("Agent failed, stopping agent");
-                self.stop(StopReason::AgentFailed(output.clone())).await;
-            }
-            _ => (),
-        }
     }
 
     /// Retrieve the system prompt, if it is set.
@@ -784,17 +715,6 @@ impl Agent {
         self.system_prompt.as_mut()
     }
 
-    fn tool_calls_over_limit(&mut self, tool_call: &ToolCall) -> bool {
-        let mut s = DefaultHasher::new();
-        tool_call.hash(&mut s);
-        let hash = s.finish();
-
-        let retries = self.tool_retries_counter.entry(hash).or_default();
-        let over_limit = *retries >= self.tool_retry_limit;
-        *retries += 1;
-        over_limit
-    }
-
     /// Add a message to the agent's context
     ///
     /// This will trigger a `OnNewMessage` hook if its present.
@@ -805,7 +725,7 @@ impl Agent {
     ///
     /// Errors if the message cannot be added to the context. With the default in memory context
     /// that is not supposed to happen.
-    #[tracing::instrument(skip_all, fields(message = message.to_string()))]
+    #[tracing::instrument(skip_all, level = "trace")]
     pub async fn add_message(&self, mut message: ChatMessage) -> Result<(), AgentError> {
         invoke_hooks!(OnNewMessage, self, &mut message);
 
@@ -874,30 +794,6 @@ impl Agent {
         self.state.stop_reason()
     }
 
-    async fn has_unfulfilled_tool_calls(&self) -> Result<bool, AgentError> {
-        let history = self
-            .context
-            .history()
-            .await
-            .map_err(AgentError::MessageHistoryError)?;
-        Ok(!pending_tool_calls(&history).is_empty())
-    }
-
-    async fn invoke_pending_tool_calls(&mut self) -> Result<(), AgentError> {
-        let history = self
-            .context
-            .history()
-            .await
-            .map_err(AgentError::MessageHistoryError)?;
-
-        let pending = pending_tool_calls(&history);
-        if !pending.is_empty() {
-            self.invoke_tools(&pending).await?;
-        }
-
-        Ok(())
-    }
-
     async fn flush_pending_user_messages(&mut self) -> Result<(), AgentError> {
         if self.pending_user_messages.is_empty() {
             return Ok(());
@@ -957,61 +853,15 @@ impl Agent {
     }
 }
 
-/// Returns unanswered calls from the latest assistant message, in their original order.
-/// Only results after that message with matching call IDs count as answers.
-fn pending_tool_calls(messages: &[ChatMessage]) -> Vec<ToolCall> {
-    let mut completed = HashSet::new();
-    for message in messages.iter().rev() {
-        match message {
-            ChatMessage::ToolOutput(call, _) => {
-                completed.insert(call.id());
-            }
-            ChatMessage::Assistant(_, tool_calls) => {
-                return tool_calls
-                    .iter()
-                    .flatten()
-                    .filter(|call| !completed.contains(call.id()))
-                    .cloned()
-                    .collect();
-            }
-            _ => (),
-        }
-    }
-
-    Vec::new()
-}
-
-/// Records the tool output that ends up in the history, i.e. after `AfterTool` hooks have run.
-///
-/// Hooks can truncate or summarize large outputs; recording the raw output would make tracing
-/// layers copy it regardless.
-fn trace_tool_output(tool_call: &ToolCall, output: &ToolOutput) {
-    if cfg!(feature = "langfuse") {
-        debug!(
-            langfuse.output = %output,
-            langfuse.input = tool_call.args(),
-            tool_name = tool_call.name(),
-        );
-    } else {
-        debug!(
-            output = %output,
-            args = ?tool_call.args(),
-            tool_name = tool_call.name(),
-            "Completed tool call"
-        );
-    }
-}
-
-#[cfg(test)]
-mod unknown_tool_tests;
-
 #[cfg(test)]
 mod tests {
 
     use serde::ser::Error;
     use swiftide_core::ToolFeedback;
     use swiftide_core::chat_completion::errors::ToolError;
-    use swiftide_core::chat_completion::{ChatCompletionResponse, ReasoningItem, ToolCall};
+    use swiftide_core::chat_completion::{
+        ChatCompletionResponse, ReasoningItem, ToolCall, ToolOutput,
+    };
     use swiftide_core::test_utils::MockChatCompletion;
 
     use super::*;
@@ -1034,7 +884,7 @@ mod tests {
         // Check that the context is the default context
 
         // Check that the default tools are added
-        assert!(agent.find_tool_by_name("stop").is_some());
+        assert!(agent.tools().iter().any(|tool| tool.name() == "stop"));
 
         // Check it does not allow duplicates
         let agent = Agent::builder()
@@ -1053,8 +903,8 @@ mod tests {
             .unwrap();
 
         assert_eq!(agent.tools.len(), 2);
-        assert!(agent.find_tool_by_name("mock_tool").is_some());
-        assert!(agent.find_tool_by_name("stop").is_some());
+        assert!(agent.tools().iter().any(|tool| tool.name() == "mock_tool"));
+        assert!(agent.tools().iter().any(|tool| tool.name() == "stop"));
 
         assert!(agent.context().history().await.unwrap().is_empty());
     }
@@ -1853,6 +1703,16 @@ mod tests {
             panic!("Expected feedback required");
         };
 
+        // A plain resume before approval must remain paused, without another
+        // completion or invocation of the underlying tool.
+        let before_approval = agent.history().await.unwrap();
+        agent.run().await.unwrap();
+        assert!(matches!(
+            agent.stop_reason(),
+            Some(StopReason::FeedbackRequired { tool_call: pending, .. }) if pending == &tool_call
+        ));
+        assert_eq!(agent.history().await.unwrap(), before_approval);
+
         // Step 5: Simulate feedback, run again and assert finish.
         agent
             .context
@@ -1863,6 +1723,9 @@ mod tests {
         tracing::debug!("running after approval");
         agent.run_once().await.unwrap();
         assert!(agent.is_stopped());
+        assert!(agent.history().await.unwrap().iter().any(
+            |message| matches!(message, ChatMessage::ToolOutput(call, _) if call == &tool_call)
+        ));
     }
 
     #[test_log::test(tokio::test)]
@@ -1998,9 +1861,9 @@ mod tests {
             .unwrap();
 
         // Check that "stop" tool is NOT included
-        assert!(agent.find_tool_by_name("stop").is_none());
+        assert!(!agent.tools().iter().any(|tool| tool.name() == "stop"));
         // Check that our provided tool is still present
-        assert!(agent.find_tool_by_name("mock_tool").is_some());
+        assert!(agent.tools().iter().any(|tool| tool.name() == "mock_tool"));
     }
 
     /// Fails `history()` on a single chosen call, standing in for a transient
@@ -2053,10 +1916,10 @@ mod tests {
             Ok(chat_response! { "Hi there"; tool_calls = [] }),
         );
 
-        // The first `next_completion` inside the loop is the third history
+        // The first `next_completion` inside the loop is the second history
         // read of the run; fail that one.
         let mut context = DefaultContext::default();
-        context.with_message_history(FlakyHistory::failing_on_call(3));
+        context.with_message_history(FlakyHistory::failing_on_call(2));
 
         let mut agent = Agent::builder()
             .context(context)
@@ -2079,5 +1942,170 @@ mod tests {
         // Once the context recovers, the same agent can run again
         agent.run().await.unwrap();
         assert!(agent.is_stopped());
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn tool_stop_preserves_a_stop_from_the_same_completion() {
+        let llm = MockChatCompletion::new();
+        llm.expect_complete(
+            chat_request! { user!("Hello"); tools = [] },
+            Ok(chat_response! { "Done"; tool_calls = ["stop"] }),
+        );
+        let mut agent = Agent::builder()
+            .llm(&llm)
+            .no_system_prompt()
+            .after_completion(|agent: &mut Agent, _| {
+                Box::pin(async move {
+                    agent.stop("hook").await;
+                    Ok(())
+                })
+            })
+            .build()
+            .unwrap();
+
+        agent.query_once("Hello").await.unwrap();
+        assert_eq!(agent.stop_reason(), Some(&StopReason::Other("hook".into())));
+    }
+
+    async fn agent_with_pending_stop(llm: &MockChatCompletion) -> Agent {
+        let agent = Agent::builder()
+            .llm(llm)
+            .no_system_prompt()
+            .build()
+            .unwrap();
+        agent.add_message(user!("Previous task")).await.unwrap();
+        agent
+            .add_message(assistant!("Stopping", ["stop"]))
+            .await
+            .unwrap();
+        agent
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn test_stop_tool_during_pending_invocation_stays_stopped() {
+        let mut agent = agent_with_pending_stop(&MockChatCompletion::new()).await;
+        agent.run().await.unwrap();
+        assert!(matches!(
+            agent.stop_reason(),
+            Some(StopReason::RequestedByTool(..))
+        ));
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn test_new_query_after_pending_stop_is_processed() {
+        for just_once in [false, true] {
+            let mock_llm = MockChatCompletion::new();
+            mock_llm.expect_complete(
+                chat_request! {
+                    user!("Previous task"),
+                    assistant!("Stopping", ["stop"]),
+                    tool_output!("stop", ToolOutput::stop()),
+                    user!("Next task");
+                    tools = []
+                },
+                Ok(chat_response! { "Next task done"; tool_calls = ["stop"] }),
+            );
+
+            let mut agent = agent_with_pending_stop(&mock_llm).await;
+            if just_once {
+                agent.query_once("Next task").await.unwrap();
+            } else {
+                agent.query("Next task").await.unwrap();
+            }
+
+            assert!(agent.is_stopped());
+            assert!(agent.history().await.unwrap().iter().any(|message| {
+                matches!(message, ChatMessage::Assistant(Some(text), _) if text == "Next task done")
+            }));
+        }
+    }
+
+    async fn agent_with_approved_stop(builder: &mut AgentBuilder) -> Agent {
+        let mock_llm = MockChatCompletion::new();
+        let mock_tool = MockTool::default();
+        mock_tool.expect_invoke_ok(ToolOutput::stop(), None);
+        let approval_tool = ApprovalRequired(mock_tool.boxed());
+
+        mock_llm.expect_complete(
+            chat_request! {
+                user!("Request with approval");
+                tools = [approval_tool.clone()]
+            },
+            Ok(chat_response! { "Stopping"; tool_calls = ["mock_tool"] }),
+        );
+
+        let mut agent = builder
+            .tools([approval_tool])
+            .llm(&mock_llm)
+            .no_system_prompt()
+            .build()
+            .unwrap();
+
+        agent.query_once("Request with approval").await.unwrap();
+        let State::Stopped(StopReason::FeedbackRequired { tool_call, .. }) = agent.state() else {
+            panic!("Expected feedback required");
+        };
+        agent
+            .context
+            .feedback_received(tool_call, &ToolFeedback::approved())
+            .await
+            .unwrap();
+
+        agent
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn test_approved_pending_stop_updates_stop_reason() {
+        let mock_on_stop = MockHook::new("on_stop").expect_calls(2).to_owned();
+        let mut agent =
+            agent_with_approved_stop(Agent::builder().on_stop(mock_on_stop.stop_hook_fn())).await;
+        // No further LLM call is expected during this plain resume.
+        agent.run().await.unwrap();
+        assert!(matches!(
+            agent.stop_reason(),
+            Some(StopReason::RequestedByTool(..))
+        ));
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn test_dropped_pending_invocation_can_resume_again() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        fn cancel_once(calls: Arc<AtomicUsize>) -> impl crate::hooks::BeforeToolFn {
+            move |agent: &mut Agent, _| {
+                assert!(agent.is_running());
+                let call = calls.fetch_add(1, Ordering::SeqCst);
+                Box::pin(async move {
+                    // First call requests feedback, the second is interrupted
+                    // before dispatch, the third should invoke the tool.
+                    if call == 1 {
+                        std::future::pending::<()>().await;
+                    }
+                    Ok(())
+                })
+            }
+        }
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut agent =
+            agent_with_approved_stop(Agent::builder().before_tool(cancel_once(Arc::clone(&calls))))
+                .await;
+
+        {
+            let mut resumed = Box::pin(agent.run());
+            assert!(futures_util::poll!(&mut resumed).is_pending());
+            assert_eq!(calls.load(Ordering::SeqCst), 2);
+        }
+
+        assert!(matches!(
+            agent.stop_reason(),
+            Some(StopReason::FeedbackRequired { .. })
+        ));
+        agent.run().await.unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+        assert!(matches!(
+            agent.stop_reason(),
+            Some(StopReason::RequestedByTool(..))
+        ));
     }
 }

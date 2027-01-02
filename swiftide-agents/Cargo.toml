@@ -12,6 +12,7 @@ repository.workspace = true
 homepage.workspace = true
 
 [dependencies]
+swiftide-otel = { path = "../swiftide-otel", version = "0.35", optional = true }
 swiftide-core = { path = "../swiftide-core", version = "0.35" }
 swiftide-tasks = { path = "../swiftide-tasks", version = "0.35" }
 swiftide-indexing = { path = "../swiftide-indexing", version = "0.35" }
@@ -25,6 +26,7 @@ tokio.workspace = true
 # pretty_assertions.workspace = true
 strum.workspace = true
 strum_macros.workspace = true
+scopeguard = "1.2"
 serde.workspace = true
 serde_json.workspace = true
 fs-err = { workspace = true, features = ["tokio"] }
@@ -40,6 +42,7 @@ process-wrap = { version = "=9.0.3", default-features = false, features = ["job-
 rmcp = { workspace = true, optional = true, default-features = false, features = [
   "base64",
   "client",
+  "transport-child-process",
   "macros",
   "server",
 ] }
@@ -54,7 +57,7 @@ wiremock.workspace = true
 test-log.workspace = true
 temp-dir.workspace = true
 insta.workspace = true
-rmcp = { workspace = true, features = ["server"] }
+rmcp = { workspace = true, features = ["client", "transport-streamable-http-client-reqwest"] }
 tracing-subscriber.workspace = true
 
 [lints]
@@ -67,5 +70,11 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 mcp = ["dep:rmcp", "dep:url"]
+mcp-http = ["mcp", "rmcp/transport-streamable-http-client-reqwest", "rmcp/reqwest"]
 json-schema = ["swiftide-core/json-schema"]
+otel = ["dep:swiftide-otel", "swiftide-tasks/otel"]
 langfuse = []
+
+[[example]]
+name = "mcp_context"
+required-features = ["mcp"]

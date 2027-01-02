@@ -1,0 +1,165 @@
+name: Indexing performance
+on:
+  pull_request:
+    paths:
+      - 'swiftide-core/src/indexing*.rs'
+      - 'swiftide-core/src/node.rs'
+      - 'swiftide-core/src/metadata.rs'
+      - 'swiftide-core/src/prompt.rs'
+      - 'swiftide-core/src/statistics.rs'
+      - 'swiftide-core/src/type_aliases.rs'
+      - 'swiftide-indexing/src/**'
+      - 'swiftide-integrations/src/treesitter/**'
+      - 'swiftide-macros/src/indexing_transformer.rs'
+      - 'swiftide-indexing/Cargo.toml'
+      - 'benchmarks/indexing/**'
+      - '!benchmarks/indexing/**/*.md'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/indexing.yml'
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      summary: ${{ steps.report.outputs.summary }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # A stacked PR can reuse this measurement only for this exact commit.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - name: Verify workloads and comparisons
+        run: |
+          cargo test --release --locked -p indexing-benchmarks
+          python3 -B -m unittest discover benchmarks/indexing
+      - name: Measure indexing
+        run: |
+          cargo bench --locked -p indexing-benchmarks --bench indexing -- --warm-up-time 1 --measurement-time 2 --sample-size 20
+          cargo run --locked --release -p indexing-benchmarks --bin indexing-heap > target/heap.json
+      - name: Measure streaming memory
+        run: |
+          cargo build --locked --release -p indexing-benchmarks --bin indexing-soak
+          mkdir -p target/soak
+          for mode in pipeline errors cache; do
+            for count in 1024 10240; do
+              target/release/indexing-soak "$mode" "$count" > "target/soak/$mode-$count.csv"
+            done
+          done
+      - name: Compare with published timings and reviewed heap budgets
+        id: report
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if git fetch --depth=1 origin refs/heads/gh-pages && git show FETCH_HEAD:dev/bench/data.js > target/history.js; then
+            history=(--history target/history.js)
+          else
+            echo "::warning::Benchmark history unavailable"
+            history=()
+          fi
+          # Reuse an existing run for stacked PRs while master history builds.
+          base=()
+          if [[ -n "$BASE_SHA" ]]; then
+            runs="repos/$GITHUB_REPOSITORY/actions/workflows/indexing.yml/runs"
+            run=$(gh api "$runs?head_sha=$BASE_SHA&status=success" --jq '.workflow_runs[0].id // empty') || run=
+            if [[ -n "$run" ]] && gh run download "$run" -n indexing -D target/base &&
+               [[ -f target/base/indexing.json && -f target/base/revision.txt ]] &&
+               [[ "$(cat target/base/revision.txt)" == "$BASE_SHA" ]]; then
+              base=(--base target/base/indexing.json)
+            fi
+          fi
+          python3 benchmarks/indexing/compare.py "${history[@]}" "${base[@]}" | tee target/report.md >> "$GITHUB_STEP_SUMMARY"
+          python3 benchmarks/indexing/soak.py | tee -a target/report.md >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "summary<<END_REPORT"
+            cat target/report.md
+            echo "END_REPORT"
+          } >> "$GITHUB_OUTPUT"
+          git rev-parse HEAD > target/revision.txt
+          echo "[Benchmark history](https://bosun-ai.github.io/swiftide/dev/bench/) · [Download reports from this run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: indexing
+          path: |
+            target/indexing.json
+            target/heap.json
+            target/soak
+            target/report.md
+            target/revision.txt
+            target/criterion
+          if-no-files-found: error
+
+      - name: Check streaming heap growth
+        run: python3 benchmarks/indexing/soak.py --check
+
+  comment:
+    needs: measure
+    if: >-
+      !cancelled() && needs.measure.outputs.summary != '' &&
+      github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-24.04
+    permissions:
+      pull-requests: write
+    concurrency: indexing-comment-${{ github.event.pull_request.number }}
+    steps:
+      - uses: actions/github-script@v9
+        env:
+          REPORT: ${{ needs.measure.outputs.summary }}
+        with:
+          script: |
+            const { owner, repo } = context.repo
+            const issue_number = context.issue.number
+            const { data: pr } = await github.rest.pulls.get({owner, repo, pull_number: issue_number})
+            if (pr.state !== 'open' || pr.head.sha !== context.payload.pull_request.head.sha) return
+            const marker = '<!-- swiftide-indexing-performance -->'
+            const report = process.env.REPORT
+            const url = process.env.GITHUB_SERVER_URL + '/' + owner + '/' + repo + '/actions/runs/' + context.runId
+            const body = [
+              marker, '## Indexing performance', '',
+              '[Results and charts](' + url + ') for ' + pr.head.sha.slice(0, 8) + ' · Streaming heap growth is checked separately', '',
+              report.replace('## Indexing performance', '').trim()
+            ].join('\n')
+            const comments = await github.paginate(github.rest.issues.listComments, {owner, repo, issue_number, per_page: 100})
+            const prior = comments.find(c => c.user.login === 'github-actions[bot]' && c.body.startsWith(marker))
+            if (prior) {
+              await github.rest.issues.updateComment({owner, repo, comment_id: prior.id, body})
+            } else {
+              await github.rest.issues.createComment({owner, repo, issue_number, body})
+            }
+
+  publish:
+    needs: measure
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    concurrency: benchmark-pages
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      deployments: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          name: indexing
+          path: target
+      - uses: benchmark-action/github-action-benchmark@v1
+        with:
+          name: Indexing v1
+          tool: customSmallerIsBetter
+          output-file-path: target/indexing.json
+          github-token: ${{ github.token }}
+          auto-push: true
+          fail-on-alert: false

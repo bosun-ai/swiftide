@@ -44,6 +44,8 @@ pub mod fluvio;
 pub mod gemini;
 #[cfg(feature = "groq")]
 pub mod groq;
+#[cfg(all(feature = "otel", any(feature = "openai", feature = "mistral")))]
+mod inference_telemetry;
 #[cfg(feature = "kafka")]
 pub mod kafka;
 #[cfg(feature = "lancedb")]
@@ -72,3 +74,5 @@ pub mod scraping;
 pub mod tiktoken;
 #[cfg(feature = "tree-sitter")]
 pub mod treesitter;
+#[cfg(any(feature = "lancedb", feature = "pgvector"))]
+mod unique_nodes;

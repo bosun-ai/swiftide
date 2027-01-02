@@ -11,7 +11,11 @@ categories.workspace = true
 repository.workspace = true
 homepage.workspace = true
 
+[features]
+otel = ["dep:swiftide-otel"]
+
 [dependencies]
+swiftide-otel = { path = "../swiftide-otel", version = "0.35", optional = true }
 anyhow = { workspace = true }
 async-trait = { workspace = true }
 derive_builder = { workspace = true }
@@ -25,7 +29,7 @@ serde_json = { workspace = true }
 tera = { workspace = true }
 
 # Internal
-swiftide-core = { path = "../swiftide-core", version = "0.35.0" }
+swiftide-core = { path = "../swiftide-core", version = "0.35.1" }
 
 [dev-dependencies]
 swiftide-core = { path = "../swiftide-core", features = ["test-utils"] }

@@ -6,14 +6,12 @@ use crate::treesitter::{
 use itertools::Itertools;
 use std::collections::HashSet;
 
-pub(in crate::treesitter) const SUPPORT: TreeSitter = TreeSitter {
+static QUERIES: Queries = Queries::new(DEFS, REFS).with_collector(symbols);
+
+pub(in crate::treesitter) static SUPPORT: TreeSitter = TreeSitter {
     grammar: || tree_sitter_delphi::LANGUAGE.into(),
     extensions: &["pas", "dpr", "dpk", "lpr"],
-    queries: Some(Queries {
-        definitions: DEFS,
-        references: REFS,
-        collect: symbols,
-    }),
+    queries: Some(&QUERIES),
     omit: Some(|node, _| {
         matches!(
             node.kind(),

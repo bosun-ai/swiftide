@@ -13,11 +13,14 @@ keywords = ["rag", "swiftide", "qdrant", "fastembed"]
 categories = ["command-line-utilities"]
 
 [dependencies]
+opentelemetry = "0.33"
+opentelemetry_sdk = "0.33"
+opentelemetry-otlp = { version = "0.33", features = ["reqwest-blocking-client"] }
 swiftide = { path = "../../swiftide", default-features = false, features = [
   "openai",
   "fastembed",
   "qdrant",
-  "langfuse",
+  "otel",
 ] }
 tokio = { workspace = true, features = ["full"] }
 anyhow = { workspace = true }

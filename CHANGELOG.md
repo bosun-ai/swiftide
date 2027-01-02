@@ -2,6 +2,23 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.35.1](https://github.com/bosun-ai/swiftide/compare/v0.35.0...v0.35.1) - 2026-12-23
+
+### Bug fixes
+
+- [d717a45](https://github.com/bosun-ai/swiftide/commit/d717a45dbe4235ab02bd82001687e6ce93adbe2e) *(core)*  Retry transient embedding failures in LanguageModelWithBackOff ([#1288](https://github.com/bosun-ai/swiftide/pull/1288))
+
+- [d219ad2](https://github.com/bosun-ai/swiftide/commit/d219ad2830828b7732586edf67853c57be048713) *(integrations)*  Keep syntax leaves larger than max_bytes in CodeSplitter ([#1278](https://github.com/bosun-ai/swiftide/pull/1278))
+
+- [89bb26d](https://github.com/bosun-ai/swiftide/commit/89bb26d8c0384b60bd7abb7030bbec79d56bddf2) *(openai)*  Order embeddings by their input index ([#1285](https://github.com/bosun-ai/swiftide/pull/1285))
+
+- [aeb05e9](https://github.com/bosun-ai/swiftide/commit/aeb05e98c7a9f3f0ff7609dc839d01978037fac5) *(openai)*  Surface model refusal in chat completions and prompts ([#1287](https://github.com/bosun-ai/swiftide/pull/1287))
+
+
+**Full Changelog**: https://github.com/bosun-ai/swiftide/compare/0.35.0...0.35.1
+
+
+
 ## [0.35.0](https://github.com/bosun-ai/swiftide/compare/v0.34.1...v0.35.0) - 2026-12-15
 
 ### New features

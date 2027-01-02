@@ -81,9 +81,13 @@ impl Persist for PgVector {
 
 #[cfg(test)]
 mod tests {
-    use crate::pgvector::fixtures::TestContext;
+    use crate::pgvector::fixtures::{PgVectorTestData, TestContext};
+    use futures_util::TryStreamExt as _;
     use std::collections::HashSet;
-    use swiftide_core::{Persist, indexing::EmbeddedField};
+    use swiftide_core::{
+        Persist,
+        indexing::{EmbedMode, EmbeddedField},
+    };
 
     #[test_log::test(tokio::test)]
     async fn test_persist_setup_no_error_when_table_exists() {
@@ -99,5 +103,45 @@ mod tests {
             .setup()
             .await
             .expect("PgVector setup should not fail when the table already exists");
+    }
+
+    #[test_log::test(tokio::test)]
+    async fn test_batch_store_with_repeated_chunks() {
+        let test_context =
+            TestContext::setup_with_cfg(None, HashSet::from([EmbeddedField::Combined]))
+                .await
+                .expect("Test setup failed");
+
+        let nodes = ["repeated", "other", "repeated"]
+            .map(|chunk| {
+                PgVectorTestData {
+                    embed_mode: EmbedMode::SingleWithMetadata,
+                    chunk,
+                    metadata: None,
+                    vectors: vec![PgVectorTestData::create_test_vector(
+                        EmbeddedField::Combined,
+                        1.0,
+                    )],
+                    expected_in_results: true,
+                }
+                .to_node()
+            })
+            .to_vec();
+
+        let stored = test_context
+            .pgv_storage
+            .batch_store(nodes)
+            .await
+            .try_collect::<Vec<_>>()
+            .await
+            .expect("Repeated chunks should not fail the batch");
+        assert_eq!(stored.len(), 3);
+
+        let pool = test_context.pgv_storage.get_pool().await.unwrap();
+        let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM swiftide_pgvector_test")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        assert_eq!(rows, 2);
     }
 }

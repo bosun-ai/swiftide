@@ -21,52 +21,64 @@ impl<
 > EmbeddingModel for GenericOpenAI<C>
 {
     async fn embed(&self, input: Vec<String>) -> Result<Embeddings, LanguageModelError> {
-        let model = self
-            .default_options
-            .embed_model
-            .as_ref()
-            .ok_or(LanguageModelError::PermanentError("Model not set".into()))?;
-
-        let request = self
-            .embed_request_defaults()
-            .model(model)
-            .input(&input)
-            .build()
-            .map_err(LanguageModelError::permanent)?;
-
-        tracing::debug!(
-            num_chunks = input.len(),
-            model = &model,
-            "[Embed] Request to openai"
+        #[cfg(feature = "otel")]
+        let span = swiftide_otel::telemetry::model_span(
+            super::provider_name::<C>(),
+            self.default_options.embed_model.as_deref(),
+            Some(input.len()),
+            false,
         );
-        let response = self
-            .client
-            .embeddings()
-            .create(request)
-            .await
-            .map_err(openai_error_to_language_model_error)?;
+        let call = async {
+            let model = self
+                .default_options
+                .embed_model
+                .as_ref()
+                .ok_or(LanguageModelError::PermanentError("Model not set".into()))?;
 
-        let usage = Usage::from(&response.usage);
+            let request = self
+                .embed_request_defaults()
+                .model(model)
+                .input(&input)
+                .build()
+                .map_err(LanguageModelError::permanent)?;
 
-        // Only track usage for embedding calls, as requests and responses are extremely verbose
-        self.track_completion(
-            model,
-            Some(&usage),
-            None::<&CreateEmbeddingRequest>,
-            None::<&CreateEmbeddingResponse>,
-        );
+            tracing::debug!(
+                num_chunks = input.len(),
+                model = &model,
+                "[Embed] Request to openai"
+            );
+            let response = self
+                .client
+                .embeddings()
+                .create(request)
+                .await
+                .map_err(openai_error_to_language_model_error)?;
 
-        let num_embeddings = response.data.len();
-        tracing::debug!(num_embeddings = num_embeddings, "[Embed] Response openai");
+            let usage = Usage::from(&response.usage);
 
-        // Each item carries the position of its input. OpenAI-compatible servers do not always
-        // return the items in request order, and a misordered result would pair chunks with the
-        // embeddings of other chunks. The sort is stable, so a server that reports the same index
-        // for every item keeps its order.
-        let mut data = response.data;
-        data.sort_by_key(|d| d.index);
+            // Only track usage for embedding calls, as requests and responses are extremely verbose
+            self.track_completion(
+                model,
+                Some(&usage),
+                None::<&CreateEmbeddingRequest>,
+                None::<&CreateEmbeddingResponse>,
+            );
 
-        Ok(data.into_iter().map(|d| d.embedding).collect())
+            let num_embeddings = response.data.len();
+            tracing::debug!(num_embeddings = num_embeddings, "[Embed] Response openai");
+
+            // Each item carries the position of its input. OpenAI-compatible servers do not always
+            // return the items in request order, and a misordered result would pair chunks with the
+            // embeddings of other chunks. The sort is stable, so a server that reports the same
+            // index for every item keeps its order.
+            let mut data = response.data;
+            data.sort_by_key(|d| d.index);
+
+            Ok(data.into_iter().map(|d| d.embedding).collect())
+        };
+        #[cfg(feature = "otel")]
+        let call = swiftide_otel::telemetry::request(span, call);
+        call.await
     }
 }
 

@@ -35,19 +35,39 @@ impl ChatCompletion for Mistral {
         &self,
         request: &ChatCompletionRequest<'_>,
     ) -> Result<ChatCompletionResponse, LanguageModelError> {
-        self.complete_with_schema(request, None).await
+        let call = async { self.complete_with_schema(request, None).await };
+        #[cfg(feature = "otel")]
+        let call = swiftide_otel::telemetry::chat(
+            "mistral",
+            self.default_options.request_model(),
+            request,
+            call,
+        );
+        call.await
     }
     #[tracing::instrument(skip_all)]
     async fn complete_stream(&self, request: &ChatCompletionRequest<'_>) -> ChatCompletionStream {
-        let stream = if self.use_responses_api {
-            self.stream_responses(request).await
-        } else {
-            self.stream_chat(request).await
+        #[cfg(feature = "otel")]
+        let span = swiftide_otel::telemetry::model_span(
+            "mistral",
+            self.default_options.request_model(),
+            None,
+            true,
+        );
+        let call = async {
+            let stream = if self.use_responses_api {
+                self.stream_responses(request).await
+            } else {
+                self.stream_chat(request).await
+            };
+            match stream {
+                Ok(stream) => stream,
+                Err(error) => error.into(),
+            }
         };
-        match stream {
-            Ok(stream) => stream,
-            Err(error) => error.into(),
-        }
+        #[cfg(feature = "otel")]
+        let call = swiftide_otel::telemetry::stream(span, call);
+        call.await
     }
 }
 
@@ -110,6 +130,8 @@ impl Mistral {
             })
             .map_err(LanguageModelError::permanent)?;
         }
+        #[cfg(feature = "otel")]
+        crate::inference_telemetry::record_request(&body);
         Ok(body)
     }
 
@@ -267,8 +289,10 @@ impl Mistral {
         S: Serialize + ?Sized,
     {
         if let Some(usage) = usage {
-            let cb_usage = usage.clone();
+            #[cfg(feature = "otel")]
+            swiftide_otel::telemetry::record_usage(usage);
             if let Some(callback) = &self.on_usage {
+                let cb_usage = usage.clone();
                 let callback = callback.clone();
                 tokio::spawn(async move {
                     if let Err(err) = callback(&cb_usage).await {

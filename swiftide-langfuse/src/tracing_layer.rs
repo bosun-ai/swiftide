@@ -134,6 +134,7 @@ impl SpanTracker {
 }
 
 #[derive(Clone)]
+#[deprecated(note = "Use swiftide::otel with an application-owned OTLP exporter")]
 pub struct LangfuseLayer {
     pub batch_manager: Box<dyn BatchManagerTrait>,
     pub span_tracker: Arc<Mutex<SpanTracker>>,
@@ -359,6 +360,11 @@ impl LangfuseLayer {
     }
 }
 
+// Legacy spans own model usage and tool output after hooks.
+fn is_gen_ai_execution(meta: &Metadata<'_>) -> bool {
+    meta.target() == "swiftide::gen_ai" && matches!(meta.name(), "chat" | "embeddings" | "tool")
+}
+
 impl<S> Layer<S> for LangfuseLayer
 where
     S: Subscriber + for<'a> LookupSpan<'a>,
@@ -369,11 +375,18 @@ where
     }
 
     fn on_new_span(&self, attrs: &span::Attributes<'_>, id: &span::Id, ctx: Context<'_, S>) {
+        if is_gen_ai_execution(attrs.metadata()) {
+            return;
+        }
         let span_id = id.into_u64();
 
         let parent_span_id = ctx
             .span_scope(id)
-            .and_then(|mut scope| scope.nth(1))
+            .and_then(|scope| {
+                scope
+                    .skip(1)
+                    .find(|span| !is_gen_ai_execution(span.metadata()))
+            })
             .map(|parent| parent.id().into_u64());
 
         let mut visitor = JsonVisitor::new();
@@ -452,17 +465,27 @@ where
     }
 
     fn on_event(&self, event: &Event<'_>, ctx: Context<'_, S>) {
+        if matches!(
+            event.metadata().target(),
+            "swiftide::metrics::chunk" | "swiftide::events"
+        ) {
+            return;
+        }
         let mut visitor = JsonVisitor::new();
         event.record(&mut visitor);
         let metadata = visitor.recorded_fields;
 
-        let Some((observation_id, langfuse_type)) = ctx.lookup_current().and_then(|span| {
-            self.span_tracker
-                .lock()
-                .expect("span tracker mutex poisoned")
-                .get_span(span.id().into_u64())
-                .cloned()
-        }) else {
+        let Some((observation_id, langfuse_type)) = ctx
+            .event_scope(event)
+            .and_then(|mut scope| scope.find(|span| !is_gen_ai_execution(span.metadata())))
+            .and_then(|span| {
+                self.span_tracker
+                    .lock()
+                    .expect("span tracker mutex poisoned")
+                    .get_span(span.id().into_u64())
+                    .cloned()
+            })
+        else {
             return;
         };
 
@@ -639,6 +662,8 @@ mod tests {
         tracing::dispatcher::with_default(&dispatch, || {
             let span = tracing::span!(Level::INFO, "prompt", langfuse.type = "GENERATION");
             let _enter = span.enter();
+            let _model = tracing::info_span!(target: "swiftide::gen_ai", "chat").entered();
+            tracing::trace!(target: "swiftide::metrics::chunk", "output chunk");
             tracing::debug!(
                 langfuse.input = "late-input",
                 langfuse.status_message = "late-status",

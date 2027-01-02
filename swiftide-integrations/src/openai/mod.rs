@@ -18,6 +18,8 @@ mod embed;
 mod provider_error;
 mod responses_api;
 mod simple_prompt;
+#[cfg(feature = "otel")]
+pub(crate) mod stream_output;
 mod structured_prompt;
 mod tool_schema;
 
@@ -197,6 +199,15 @@ pub struct Options {
     /// At this moment, o1 and o3-mini do not support it and should be set to `None`.
     pub parallel_tool_calls: Option<bool>,
 
+    /// Whether the provider must enforce each tool's parameters schema. Defaults to `true`.
+    ///
+    /// Disable it for models behind an OpenAI-compatible gateway that limit strict schemas, such
+    /// as Claude, which rejects a request whose tools have more than 16 nullable arguments between
+    /// them. Optional arguments are then sent as optional instead of required and nullable, and
+    /// tools must expect arguments that do not follow their schema.
+    #[builder(default)]
+    pub tool_strict: Option<bool>,
+
     /// Maximum number of tokens to generate in the completion.
     ///
     /// By default, the limit is disabled
@@ -263,9 +274,22 @@ pub struct Options {
 }
 
 impl Options {
+    #[cfg(feature = "otel")]
+    fn request_model(&self) -> Option<&str> {
+        match self.extra_body.get("model") {
+            Some(model) => model.as_str(),
+            None => self.prompt_model.as_deref(),
+        }
+    }
+
     /// Creates a new `OptionsBuilder` for constructing `Options` instances.
     pub fn builder() -> OptionsBuilder {
         OptionsBuilder::default()
+    }
+
+    /// Whether tools are sent with strict schemas.
+    pub fn tool_strict_enabled(&self) -> bool {
+        self.tool_strict.unwrap_or(true)
     }
 
     /// Extends options with other options
@@ -278,6 +302,9 @@ impl Options {
         }
         if let Some(parallel_tool_calls) = other.parallel_tool_calls {
             self.parallel_tool_calls = Some(parallel_tool_calls);
+        }
+        if let Some(tool_strict) = other.tool_strict {
+            self.tool_strict = Some(tool_strict);
         }
         if let Some(max_completion_tokens) = other.max_completion_tokens {
             self.max_completion_tokens = Some(max_completion_tokens);
@@ -319,6 +346,7 @@ impl From<OptionsBuilder> for Options {
             embed_model: value.embed_model.flatten(),
             prompt_model: value.prompt_model.flatten(),
             parallel_tool_calls: value.parallel_tool_calls.flatten(),
+            tool_strict: value.tool_strict.flatten(),
             max_completion_tokens: value.max_completion_tokens.flatten(),
             temperature: value.temperature.flatten(),
             reasoning_effort: value.reasoning_effort.flatten(),
@@ -341,6 +369,7 @@ impl From<&mut OptionsBuilder> for Options {
             embed_model: value.embed_model.flatten(),
             prompt_model: value.prompt_model.flatten(),
             parallel_tool_calls: value.parallel_tool_calls.flatten(),
+            tool_strict: value.tool_strict.flatten(),
             max_completion_tokens: value.max_completion_tokens.flatten(),
             temperature: value.temperature.flatten(),
             reasoning_effort: value.reasoning_effort.flatten(),
@@ -373,16 +402,14 @@ pub(crate) fn request_body_with_extra_body<T: Serialize>(
 ) -> Result<serde_json::Value, LanguageModelError> {
     let mut body = serde_json::to_value(request).map_err(LanguageModelError::permanent)?;
 
-    if extra_body.is_empty() {
-        return Ok(body);
+    if !extra_body.is_empty() {
+        let object = body.as_object_mut().ok_or_else(|| {
+            LanguageModelError::permanent("OpenAI request must serialize to a JSON object")
+        })?;
+        object.extend(extra_body.clone());
     }
-
-    let object = body.as_object_mut().ok_or_else(|| {
-        LanguageModelError::permanent("OpenAI request must serialize to a JSON object")
-    })?;
-
-    object.extend(extra_body.clone());
-
+    #[cfg(feature = "otel")]
+    crate::inference_telemetry::record_request(&body);
     Ok(body)
 }
 
@@ -693,6 +720,78 @@ pub fn openai_error_to_language_model_error(e: OpenAIError) -> LanguageModelErro
     provider_error::openai_error_to_language_model_error(e)
 }
 
+#[cfg(feature = "otel")]
+fn provider_name<C: async_openai::config::Config + Default + 'static>() -> &'static str {
+    use std::any::TypeId;
+    let client = TypeId::of::<GenericOpenAI<C>>();
+    #[cfg(feature = "groq")]
+    if client == TypeId::of::<crate::groq::Groq>() {
+        return "groq";
+    }
+    #[cfg(feature = "ollama")]
+    if client == TypeId::of::<crate::ollama::Ollama>() {
+        return "ollama";
+    }
+    #[cfg(feature = "gemini")]
+    if client == TypeId::of::<crate::gemini::Gemini>() {
+        return "gcp.gemini";
+    }
+    #[cfg(feature = "open-router")]
+    if client == TypeId::of::<crate::open_router::OpenRouter>() {
+        return "openrouter";
+    }
+    #[cfg(feature = "dashscope")]
+    if client == TypeId::of::<crate::dashscope::Dashscope>() {
+        return "dashscope";
+    }
+    if client == TypeId::of::<GenericOpenAI<AzureConfig>>() {
+        return "azure.ai.openai";
+    }
+    "openai"
+}
+
+#[cfg(feature = "otel")]
+fn chat_tier(tier: &async_openai::types::chat::ServiceTier) -> &'static str {
+    use async_openai::types::chat::ServiceTier;
+    match tier {
+        ServiceTier::Auto => "auto",
+        ServiceTier::Default => "default",
+        ServiceTier::Flex => "flex",
+        ServiceTier::Scale => "scale",
+        ServiceTier::Priority => "priority",
+        ServiceTier::Fast => "fast",
+    }
+}
+
+#[cfg(feature = "otel")]
+fn record_response(response: &async_openai::types::chat::CreateChatCompletionResponse) {
+    tracing::Span::current()
+        .record(
+            "openai.response.service_tier",
+            response.service_tier.as_ref().map(chat_tier),
+        )
+        .record("gen_ai.response.id", &response.id)
+        .record("gen_ai.response.model", &response.model);
+    swiftide_otel::finish_reasons(
+        response
+            .choices
+            .iter()
+            .filter_map(|choice| choice.finish_reason.map(finish_reason)),
+    );
+}
+
+#[cfg(feature = "otel")]
+fn finish_reason(reason: async_openai::types::chat::FinishReason) -> &'static str {
+    use async_openai::types::chat::FinishReason;
+    match reason {
+        FinishReason::Stop => "stop",
+        FinishReason::Length => "length",
+        FinishReason::ContentFilter => "content_filter",
+        FinishReason::ToolCalls => "tool_calls",
+        FinishReason::FunctionCall => "function_call",
+    }
+}
+
 #[cfg(test)]
 mod test {
     use super::*;
@@ -964,6 +1063,7 @@ mod test {
         let mut base = Options::builder()
             .prompt_model("a")
             .temperature(0.1)
+            .tool_strict(false)
             .build()
             .unwrap();
 
@@ -978,6 +1078,7 @@ mod test {
         assert_eq!(base.prompt_model.as_deref(), Some("b"));
         assert_eq!(base.temperature, Some(0.1));
         assert_eq!(base.presence_penalty, Some(0.2));
+        assert!(!base.tool_strict_enabled());
     }
 
     #[test]

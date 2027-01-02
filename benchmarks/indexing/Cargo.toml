@@ -1,0 +1,46 @@
+[package]
+name = "indexing-benchmarks"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+swiftide-core = { path = "../../swiftide-core" }
+swiftide-indexing = { path = "../../swiftide-indexing" }
+swiftide-integrations = { path = "../../swiftide-integrations", default-features = false, features = ["tree-sitter-cobol", "tree-sitter-oracle-forms"] }
+uuid.workspace = true
+anyhow.workspace = true
+async-trait.workspace = true
+tokio.workspace = true
+futures-util.workspace = true
+serde_json.workspace = true
+temp-dir.workspace = true
+dhat = "0.3.3"
+stats_alloc = "0.1.10"
+
+[dev-dependencies]
+criterion = { workspace = true, features = ["html_reports", "plotters", "async_tokio"] }
+
+[[bench]]
+name = "indexing"
+harness = false
+
+[[bin]]
+name = "indexing-heap"
+path = "src/main.rs"
+bench = false
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "indexing-soak"
+path = "src/soak.rs"
+bench = false

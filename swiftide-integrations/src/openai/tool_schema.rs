@@ -9,17 +9,14 @@ type SchemaValidator = fn(&Value) -> Result<(), OpenAiToolSchemaError>;
 pub(super) struct OpenAiToolSchema(Value);
 
 impl OpenAiToolSchema {
+    /// `strict` marks every argument as required, which `OpenAI` demands of strict schemas.
+    pub(super) fn new(spec: &ToolSpec, strict: bool) -> Result<Self, OpenAiToolSchemaError> {
+        let value = OpenAiSchemaPipeline::apply(spec.canonical_parameters_schema_json()?, strict)?;
+        Ok(Self(value))
+    }
+
     pub(super) fn into_value(self) -> Value {
         self.0
-    }
-}
-
-impl TryFrom<&ToolSpec> for OpenAiToolSchema {
-    type Error = OpenAiToolSchemaError;
-
-    fn try_from(spec: &ToolSpec) -> Result<Self, Self::Error> {
-        let value = OpenAiSchemaPipeline::apply(spec.canonical_parameters_schema_json()?)?;
-        Ok(Self(value))
     }
 }
 
@@ -42,13 +39,15 @@ impl From<ToolSpecError> for OpenAiToolSchemaError {
 struct OpenAiSchemaPipeline;
 
 impl OpenAiSchemaPipeline {
-    fn apply(mut schema: Value) -> Result<Value, OpenAiToolSchemaError> {
+    fn apply(mut schema: Value, strict: bool) -> Result<Value, OpenAiToolSchemaError> {
         for normalizer in [
             strip_schema_metadata as SchemaNormalizer,
             strip_rust_numeric_formats,
-            complete_required_arrays,
         ] {
             normalizer(&mut schema)?;
+        }
+        if strict {
+            complete_required_arrays(&mut schema)?;
         }
 
         {
@@ -315,7 +314,7 @@ mod tests {
             .build()
             .unwrap();
 
-        let schema = OpenAiToolSchema::try_from(&spec).unwrap().into_value();
+        let schema = OpenAiToolSchema::new(&spec, true).unwrap().into_value();
 
         assert!(schema.get("$schema").is_none());
         assert_eq!(
@@ -336,7 +335,7 @@ mod tests {
             .build()
             .unwrap();
 
-        let schema = OpenAiToolSchema::try_from(&spec).unwrap().into_value();
+        let schema = OpenAiToolSchema::new(&spec, true).unwrap().into_value();
         let nested_ref = schema["properties"]["request"]["$ref"]
             .as_str()
             .expect("nested request should be referenced");
@@ -360,7 +359,7 @@ mod tests {
             .build()
             .unwrap();
 
-        let schema = OpenAiToolSchema::try_from(&spec).unwrap().into_value();
+        let schema = OpenAiToolSchema::new(&spec, true).unwrap().into_value();
 
         assert_eq!(
             schema["properties"]["query"]["description"],
@@ -390,7 +389,7 @@ mod tests {
             .build()
             .unwrap();
 
-        let error = OpenAiToolSchema::try_from(&spec).expect_err("oneOf should be rejected");
+        let error = OpenAiToolSchema::new(&spec, true).expect_err("oneOf should be rejected");
         assert!(error.to_string().contains("`oneOf`"));
     }
 }

@@ -374,7 +374,19 @@ impl<Input: NodeArg + Clone, Output: NodeArg + Clone> Task<Input, Output> {
     ///
     /// Returns an error when the task is already active, when the graph definition is incomplete,
     /// or when a node evaluation or transition fails while running the task.
-    #[tracing::instrument(skip(self, input), name = "task.run", err)]
+    #[cfg_attr(
+        feature = "otel",
+        tracing::instrument(
+            target = "swiftide::gen_ai",
+            skip(self, input),
+            name = "task.run",
+            err
+        )
+    )]
+    #[cfg_attr(
+        not(feature = "otel"),
+        tracing::instrument(skip(self, input), name = "task.run", err)
+    )]
     pub async fn run(
         &mut self,
         input: impl Into<Input>,
@@ -409,7 +421,14 @@ impl<Input: NodeArg + Clone, Output: NodeArg + Clone> Task<Input, Output> {
     ///
     /// Returns an error when the task graph is invalid, when there is no paused or reset state to
     /// resume, or when a node evaluation or transition fails while continuing execution.
-    #[tracing::instrument(skip(self), name = "task.resume", err)]
+    #[cfg_attr(
+        feature = "otel",
+        tracing::instrument(target = "swiftide::gen_ai", skip(self), name = "task.resume", err)
+    )]
+    #[cfg_attr(
+        not(feature = "otel"),
+        tracing::instrument(skip(self), name = "task.resume", err)
+    )]
     pub async fn resume(&mut self) -> Result<TaskRunOutcome<Output>, TaskError> {
         self.validate_transitions()?;
 

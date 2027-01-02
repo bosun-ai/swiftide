@@ -203,10 +203,15 @@ impl<T: Chunk> Node<T> {
     ///
     /// WARN: Does not memoize the id. Use sparingly.
     pub fn id(&self) -> uuid::Uuid {
-        // Calculate the identifier based on the path and chunk as bytes
-        let bytes = [self.path.as_os_str().as_bytes(), self.chunk.as_ref()].concat();
+        use md5::{Digest, Md5};
 
-        uuid::Uuid::new_v3(&uuid::Uuid::NAMESPACE_OID, &bytes)
+        // Same input as Uuid::new_v3(namespace, path + chunk), without copying
+        // the document into a temporary buffer on every lookup.
+        let mut digest = Md5::new();
+        digest.update(uuid::Uuid::NAMESPACE_OID.as_bytes());
+        digest.update(self.path.as_os_str().as_bytes());
+        digest.update(self.chunk.as_ref());
+        uuid::Builder::from_md5_bytes(digest.finalize().into()).into_uuid()
     }
 
     /// Returns the id of the first node this node was derived from, if any.
@@ -243,7 +248,12 @@ impl Node<String> {
     /// Embeddable data mapped to their `EmbeddedField`.
     pub fn as_embeddables(&self) -> Vec<(EmbeddedField, String)> {
         // TODO: Cow and borrow the inner data + generic
-        let mut embeddables = Vec::new();
+        let capacity = match self.embed_mode {
+            EmbedMode::SingleWithMetadata => 1,
+            EmbedMode::PerField => 1 + self.metadata.field_count(),
+            EmbedMode::Both => 2 + self.metadata.field_count(),
+        };
+        let mut embeddables = Vec::with_capacity(capacity);
 
         if self.embed_mode == EmbedMode::SingleWithMetadata || self.embed_mode == EmbedMode::Both {
             embeddables.push((EmbeddedField::Combined, self.combine_chunk_with_metadata()));
@@ -271,21 +281,26 @@ impl Node<String> {
     ///
     /// A string representing the embeddable format of the node.
     fn combine_chunk_with_metadata(&self) -> String {
-        // Metadata formatted by newlines joined with the chunk
-        let metadata = self
-            .metadata
-            .embeddable()
-            .map(|(k, v)| {
-                let v = v
-                    .as_str()
-                    .map_or_else(|| v.to_string(), ToString::to_string);
+        use std::fmt::Write as _;
 
-                format!("{k}: {v}")
-            })
-            .collect::<Vec<String>>()
-            .join("\n");
-
-        format!("{}\n{}", metadata, self.chunk)
+        let mut text = String::new();
+        for (key, value) in self.metadata.embeddable() {
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(key);
+            text.push_str(": ");
+            if let Some(value) = value.as_str() {
+                text.push_str(value);
+            } else {
+                write!(text, "{value}").expect("writing to a String cannot fail");
+            }
+        }
+        text.reserve_exact(self.chunk.len() + 1);
+        // The leading newline for empty metadata is part of the model input.
+        text.push('\n');
+        text.push_str(&self.chunk);
+        text
     }
 }
 
@@ -358,6 +373,20 @@ impl Into<String> for EmbeddedField {
 mod tests {
     use super::*;
     use test_case::test_case;
+
+    #[test]
+    fn combined_text_preserves_order_json_and_the_empty_separator() {
+        let mut node = TextNode::new("café");
+        assert_eq!(node.combine_chunk_with_metadata(), "\ncafé");
+        node.metadata.bind_to_text(&node.chunk);
+        assert_eq!(node.combine_chunk_with_metadata(), "\ncafé");
+        node.metadata.insert("z", serde_json::json!([1, true]));
+        node.metadata.insert("a", "hello");
+        assert_eq!(
+            node.combine_chunk_with_metadata(),
+            "a: hello\nz: [1,true]\ncafé"
+        );
+    }
 
     #[test]
     fn text_identity_survives_storage_without_changing_embedding_inputs() {
@@ -483,6 +512,23 @@ mod tests {
 
         let no_outputs: Vec<_> = source.into_chunks(Vec::<String>::new()).collect();
         assert!(no_outputs.is_empty());
+    }
+
+    #[test]
+    fn ids_match_stored_v3_keys_even_for_binary_paths_and_mutated_nodes() {
+        use std::os::unix::ffi::OsStringExt as _;
+        let mut node = Node::<Vec<u8>>::default();
+        for size in [0, 1, 39, 40, 47, 48, 63, 64, 65, 4096] {
+            node.chunk = vec![0xff; size];
+            for path in [Vec::new(), b"docs/file".to_vec(), vec![0xff, 0x80]] {
+                node.path = std::ffi::OsString::from_vec(path.clone()).into();
+                let input = [path.as_slice(), node.chunk.as_slice()].concat();
+                assert_eq!(
+                    node.id(),
+                    uuid::Uuid::new_v3(&uuid::Uuid::NAMESPACE_OID, &input)
+                );
+            }
+        }
     }
 
     #[test]

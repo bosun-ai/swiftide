@@ -157,6 +157,10 @@ impl State {
 
     #[allow(clippy::too_many_lines)]
     fn apply_event(&mut self, event: r::ResponseStreamEvent) -> Result<()> {
+        #[cfg(feature = "otel")]
+        if crate::openai::stream_output::has_output(&event) {
+            swiftide_otel::telemetry::received_chunk();
+        }
         use r::ResponseStreamEvent as E;
         match event {
             E::ResponseOutputItemAdded(event) => {

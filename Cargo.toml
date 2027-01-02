@@ -8,12 +8,13 @@ members = [
   "examples/workspace-architect",
   "examples/docs-qa",
   "benchmarks",
+  "benchmarks/indexing",
 ]
 default-members = ["swiftide", "swiftide-*"]
 resolver = "2"
 
 [workspace.package]
-version = "0.35.0"
+version = "0.35.1"
 edition = "2024"
 rust-version = "1.97"
 license = "MIT"
@@ -72,7 +73,7 @@ base64 = { version = "0.23", default-features = false, features = ["std"] }
 bytes = { version = "1.10", default-features = false }
 
 # Mcp
-rmcp = { version = "3.9", default-features = false, features = [
+rmcp = { version = "3.12", default-features = false, features = [
   "base64",
   "macros",
   "server",
@@ -116,7 +117,7 @@ reqwest = { version = "0.13", default-features = false }
 secrecy = { version = "0.10", default-features = false }
 syn = { version = "2.0", default-features = false }
 tera = { version = "1.20", default-features = false }
-text-splitter = { version = "0.32", default-features = false }
+text-splitter = { version = "0.33.6", default-features = false }
 tracing-subscriber = { version = "0.3", default-features = true }
 tree-sitter = { version = "0.26", default-features = false, features = ["std"] }
 tree-sitter-java = { version = "0.23", default-features = false }
@@ -167,3 +168,8 @@ module_name_repetitions = "allow"
 missing_fields_in_debug = "allow"
 # Should be fixed asap
 multiple_crate_versions = "allow"
+
+# RUSTSEC-2026-0733. Remove once eventsource-stream releases the UTF-8 BOM fix.
+# https://github.com/jpopesculian/eventsource-stream/pull/10
+[patch.crates-io]
+eventsource-stream = { git = "https://github.com/BrianHung/eventsource-stream", rev = "665393df292ced43b7932b67d54c79a68bebe301" }

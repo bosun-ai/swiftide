@@ -286,8 +286,13 @@ impl Runtime {
             .clone();
 
         Ok(Box::pin(async move {
+            const TARGET: &str = if cfg!(feature = "otel") {
+                "swiftide::gen_ai"
+            } else {
+                module_path!()
+            };
             let span = tracing::info_span!(
-                "task.step",
+                target: TARGET, "task.step",
                 node = branch.current_node,
                 branch = branch.id.0
             );

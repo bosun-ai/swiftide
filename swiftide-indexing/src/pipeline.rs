@@ -1,5 +1,8 @@
 use anyhow::Result;
-use futures_util::{StreamExt, TryFutureExt, TryStreamExt, stream::TryChunksError};
+use futures_util::{
+    Stream, StreamExt, TryFutureExt, TryStreamExt,
+    stream::{BoxStream, TryChunksError},
+};
 use swiftide_core::{
     BatchableTransformer, ChunkerTransformer, Loader, NodeCache, Persist, SimplePrompt,
     Transformer, WithBatchIndexingDefaults, WithIndexingDefaults,
@@ -13,14 +16,33 @@ use tokio::{
 use tracing::Instrument;
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     pin::Pin,
-    sync::{Arc, Mutex as StdMutex},
+    sync::{
+        Arc, Mutex as StdMutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
 use swiftide_core::indexing::{EmbedMode, IndexingStream, Node};
 use uuid::Uuid;
+
+// A single active stream can be polled directly. The unordered queue and its
+// wakeups are only useful when more than one stream can make progress.
+fn flatten_outputs<T: Chunk, S>(
+    streams: impl Stream<Item = Result<S>> + Send + 'static,
+    concurrency: usize,
+) -> BoxStream<'static, Result<Node<T>>>
+where
+    S: Stream<Item = Result<Node<T>>> + Unpin + Send + 'static,
+{
+    if concurrency == 1 {
+        streams.try_flatten().boxed()
+    } else {
+        streams.try_flatten_unordered(Some(concurrency)).boxed()
+    }
+}
 
 /// Returns the error an upstream step failed with when batching nodes.
 ///
@@ -127,12 +149,33 @@ type DynNodeCacheSet =
 /// [`Pipeline::run`] sees failures recorded by either side.
 #[derive(Default)]
 struct FailedIds {
+    tracking: AtomicBool,
     own: StdMutex<HashSet<Uuid>>,
     linked: StdMutex<Vec<Arc<FailedIds>>>,
 }
 
 impl FailedIds {
+    // Configure the whole graph before polling any upstream stage. Caches may
+    // have been added after the failing stage or on the other side of a merge.
+    fn start_tracking(root: &Arc<Self>) {
+        let mut stack = vec![root.clone()];
+        let mut visited = HashSet::new();
+        while let Some(node) = stack.pop() {
+            if visited.insert(Arc::as_ptr(&node)) {
+                node.tracking.store(true, Ordering::Relaxed);
+                let linked = node
+                    .linked
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                stack.extend(linked.iter().cloned());
+            }
+        }
+    }
+
     fn record(&self, ids: &[Uuid]) {
+        if !self.tracking.load(Ordering::Relaxed) {
+            return;
+        }
         self.own
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -193,6 +236,26 @@ impl PassedCacheIds {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert((cache_key, id));
+    }
+
+    /// Reuse the registry after draining the stream. A sibling may still need a
+    /// shared registry, so only take ownership when this pipeline owns it alone.
+    fn finish(mut root: Arc<Self>) -> HashSet<(usize, Uuid)> {
+        if let Some(registry) = Arc::get_mut(&mut root)
+            && registry
+                .linked
+                .get_mut()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_empty()
+        {
+            return std::mem::take(
+                registry
+                    .own
+                    .get_mut()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            );
+        }
+        Self::collect(&root)
     }
 
     /// All `(cache registration, source id)` pairs recorded in this registry
@@ -300,7 +363,9 @@ impl<T: Chunk> Pipeline<T> {
     ///
     /// # Arguments
     ///
-    /// * `concurrency` - The desired level of concurrency.
+    /// * `concurrency` - The desired level of concurrency. For stages returning streams, the same
+    ///   limit applies separately to active output streams. Each must be able to make progress
+    ///   without waiting for later inputs.
     ///
     /// # Returns
     ///
@@ -340,6 +405,9 @@ impl<T: Chunk> Pipeline<T> {
     ///
     /// Nodes are only marked in the cache once they have made it through the whole pipeline, so
     /// a node that fails partway is retried on the next run instead of being skipped.
+    /// This retains IDs for distinct sources until the run finishes. For continuous ingestion,
+    /// run finite groups of sources separately if each group can commit independently. Keep
+    /// all children of a source in the same group.
     ///
     /// # Arguments
     ///
@@ -497,11 +565,9 @@ impl<T: Chunk> Pipeline<T> {
                 )
                 .map_err(anyhow::Error::from)
             })
-            .try_buffer_unordered(concurrency) // First get the streams from each future
-            .try_flatten_unordered(None) // Then flatten the streams into a single stream
-            .boxed();
+            .try_buffer_unordered(concurrency);
 
-        pipeline_with_new_stream!(self, stream)
+        pipeline_with_new_stream!(self, flatten_outputs(stream, concurrency))
     }
 
     /// Adds a chunker transformer to the pipeline.
@@ -545,10 +611,9 @@ impl<T: Chunk> Pipeline<T> {
                 .map_err(anyhow::Error::from)
             })
             .err_into::<anyhow::Error>()
-            .try_buffer_unordered(concurrency)
-            .try_flatten_unordered(None);
+            .try_buffer_unordered(concurrency);
 
-        pipeline_with_new_stream!(self, stream.boxed())
+        pipeline_with_new_stream!(self, flatten_outputs(stream, concurrency))
     }
 
     /// Transforms and expands a single node into many nodes
@@ -596,10 +661,9 @@ impl<T: Chunk> Pipeline<T> {
                 .map_err(anyhow::Error::from)
             })
             .err_into::<anyhow::Error>()
-            .try_buffer_unordered(concurrency)
-            .try_flatten_unordered(None);
+            .try_buffer_unordered(concurrency);
 
-        pipeline_with_new_stream!(self, stream.boxed())
+        pipeline_with_new_stream!(self, flatten_outputs(stream, concurrency))
     }
 
     /// Persists indexing nodes using the provided storage backend.
@@ -644,7 +708,8 @@ impl<T: Chunk> Pipeline<T> {
         // add storage to the stream instead of doing it at the end
         let failed_ids = self.failed_ids.clone();
         let stream = if storage.batch_size().is_some() {
-            self.stream
+            let batches = self
+                .stream
                 .try_chunks(storage.batch_size().unwrap())
                 .map_err(upstream_error)
                 .map_ok(move |nodes| {
@@ -671,9 +736,8 @@ impl<T: Chunk> Pipeline<T> {
                     )
                     .map_err(anyhow::Error::from)
                 })
-                .try_buffer_unordered(self.concurrency)
-                .try_flatten_unordered(None)
-                .boxed()
+                .try_buffer_unordered(self.concurrency);
+            flatten_outputs(batches, self.concurrency)
         } else {
             self.stream
                 .map_ok(move |node| {
@@ -731,6 +795,9 @@ impl<T: Chunk> Pipeline<T> {
     where
         P: Fn(&Result<Node<T>>) -> bool + Send + Sync + 'static,
     {
+        // This dispatcher polls immediately, before either branch has finished
+        // configuring its caches. Preserve failures for either future consumer.
+        FailedIds::start_tracking(&self.failed_ids);
         let predicate = Arc::new(predicate);
 
         let (left_tx, left_rx) = mpsc::channel(1000);
@@ -814,7 +881,11 @@ impl<T: Chunk> Pipeline<T> {
                 .linked
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push(other.failed_ids);
+                .push(other.failed_ids.clone());
+            // A sibling may add a cache even when this branch runs without one.
+            if self.failed_ids.tracking.load(Ordering::Relaxed) {
+                FailedIds::start_tracking(&other.failed_ids);
+            }
         }
 
         // Link the cache-pass registries so `run` sees which caches processed
@@ -997,7 +1068,19 @@ impl<T: Chunk> Pipeline<T> {
     /// The error a step failed with is kept as is, so typed errors such as a
     /// `LanguageModelError` from an LLM-backed transformer can be recovered with
     /// [`anyhow::Error::downcast_ref`] or found in [`anyhow::Error::chain`].
-    #[tracing::instrument(skip_all, fields(total_nodes), name = "indexing_pipeline.run")]
+    #[cfg_attr(
+        feature = "otel",
+        tracing::instrument(
+            target = "swiftide::gen_ai",
+            skip_all,
+            fields(total_nodes),
+            name = "indexing_pipeline.run"
+        )
+    )]
+    #[cfg_attr(
+        not(feature = "otel"),
+        tracing::instrument(skip_all, fields(total_nodes), name = "indexing_pipeline.run")
+    )]
     pub async fn run(mut self) -> Result<PipelineStats> {
         self.stats.start();
 
@@ -1016,6 +1099,9 @@ impl<T: Chunk> Pipeline<T> {
 
         let mut total_nodes = 0u64;
         let mut completed_ids = HashSet::new();
+        if !self.node_caches.is_empty() {
+            FailedIds::start_tracking(&self.failed_ids);
+        }
 
         while let Some(node) = self.stream.try_next().await? {
             total_nodes += 1;
@@ -1042,34 +1128,23 @@ impl<T: Chunk> Pipeline<T> {
             // actually passed. Marking every cache combined by `merge` would
             // let one branch skip a node another branch processed when the
             // `split_by` predicate changes between runs.
-            let passed = PassedCacheIds::collect(&self.passed_cache_ids);
-
-            let to_mark: Vec<(DynNodeCacheSet, Uuid)> = completed_ids
+            drop(self.stream);
+            let passed = PassedCacheIds::finish(self.passed_cache_ids);
+            let caches: HashMap<_, _> = self
+                .node_caches
                 .into_iter()
-                .filter(|id| !FailedIds::contains(id, &self.failed_ids))
-                .flat_map(|id| {
-                    let passed = &passed;
-                    self.node_caches
-                        .iter()
-                        .cloned()
-                        .filter_map(move |mark_cached| {
-                            let cache_key = Arc::as_ptr(&mark_cached).cast::<()>() as usize;
-                            passed
-                                .contains(&(cache_key, id))
-                                .then_some((mark_cached, id))
-                        })
-                })
+                .map(|cache| (Arc::as_ptr(&cache).cast::<()>() as usize, cache))
                 .collect();
 
-            // Bound the marking work to the pipeline's concurrency so a large
-            // corpus does not issue one serial round-trip per source id.
-            let mark_futures: Vec<Pin<Box<dyn Future<Output = ()> + Send>>> = to_mark
-                .into_iter()
-                .map(|(mark_cached, id)| mark_cached(id))
-                .collect();
-            futures_util::stream::iter(mark_futures)
+            // Construct a write only when a concurrency slot is available.
+            let writes = passed.into_iter().filter_map(move |(key, id)| {
+                let cache = caches.get(&key)?;
+                (completed_ids.contains(&id) && !FailedIds::contains(&id, &self.failed_ids))
+                    .then(|| cache(id))
+            });
+            futures_util::stream::iter(writes)
                 .buffer_unordered(self.concurrency)
-                .collect::<Vec<()>>()
+                .for_each(|()| std::future::ready(()))
                 .await;
         }
 
@@ -1113,6 +1188,107 @@ mod tests {
         fn assert_send<T: Send>(_: T) {}
 
         assert_send(Pipeline::<String>::default().run());
+    }
+
+    #[tokio::test]
+    async fn slow_consumers_limit_how_far_chunking_reads_ahead() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        for concurrency in [1, 4] {
+            let read = Arc::new(AtomicUsize::default());
+            let produced = read.clone();
+            let input = IndexingStream::iter((0..256).map(move |_| {
+                produced.fetch_add(1, Ordering::Relaxed);
+                Ok(TextNode::default())
+            }));
+            let mut chunks = Pipeline::from_stream(input)
+                .with_concurrency(concurrency)
+                .then_chunk(|node: TextNode| {
+                    IndexingStream::iter(node.into_chunks((0..16).map(|i| i.to_string())).map(Ok))
+                })
+                .stream;
+            let drain = async {
+                let mut consumed = 0;
+                while chunks.try_next().await.unwrap().is_some() {
+                    consumed += 1;
+                    // At most one group of active streams plus one group of tasks.
+                    assert!(read.load(Ordering::Relaxed) * 16 - consumed <= 2 * concurrency * 16);
+                    tokio::task::yield_now().await;
+                }
+                assert_eq!(consumed, 256 * 16);
+            };
+            tokio::time::timeout(Duration::from_secs(10), drain)
+                .await
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn finishing_one_branch_preserves_cache_passes_for_its_sibling() {
+        let passes = Arc::new(PassedCacheIds::default());
+        let id = Uuid::new_v4();
+        passes.record(1, id);
+        let expected = HashSet::from([(1, id)]);
+        assert_eq!(PassedCacheIds::finish(passes.clone()), expected);
+        assert_eq!(PassedCacheIds::finish(passes), expected);
+    }
+
+    #[tokio::test]
+    async fn filtered_errors_without_a_cache_do_not_retain_sources() {
+        let pipeline = Pipeline::from_stream(vec![TextNode::from("failed")])
+            .then(|_: TextNode| -> Result<TextNode> { anyhow::bail!("failed") })
+            .filter_errors()
+            .then_store_with(MemoryStorage::default());
+        let failures = pipeline.failed_ids.clone();
+        assert_eq!(pipeline.run().await.unwrap().nodes_stored, 0);
+        assert!(failures.own.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn cache_after_merge_observes_earlier_filtered_failures() {
+        let node = TextNode::from("same source");
+        let failed = Pipeline::from_stream(vec![node.clone()])
+            .then(|_: TextNode| -> Result<TextNode> { anyhow::bail!("failed") })
+            .filter_errors();
+        let mut cache = MockNodeCache::new();
+        cache.expect_name().returning(|| "test_cache");
+        cache.expect_get().times(1).returning(|_| false);
+        cache.expect_set_by_id().times(0);
+        let stats = Pipeline::from_stream(vec![node])
+            .merge(failed)
+            .filter_cached(cache)
+            .then_store_with(MemoryStorage::default())
+            .run()
+            .await
+            .unwrap();
+        assert_eq!(stats.nodes_stored, 1);
+    }
+
+    #[tokio::test]
+    async fn split_sibling_sees_failures_from_a_later_merge() {
+        let node = TextNode::from("shared source");
+        let (left, right) = Pipeline::from_stream(vec![node.clone()]).split_by(|_| true);
+        let failed = Pipeline::from_stream(vec![node])
+            .then(|_: TextNode| -> Result<TextNode> { anyhow::bail!("failed") })
+            .filter_errors();
+        right
+            .merge(failed)
+            .then_store_with(MemoryStorage::default())
+            .run()
+            .await
+            .unwrap();
+
+        let mut cache = MockNodeCache::new();
+        cache.expect_name().returning(|| "test_cache");
+        cache.expect_get().times(1).returning(|_| false);
+        cache.expect_set_by_id().times(0);
+        let stats = left
+            .filter_cached(cache)
+            .then_store_with(MemoryStorage::default())
+            .run()
+            .await
+            .unwrap();
+        assert_eq!(stats.nodes_stored, 1);
     }
 
     /// Tests a simple run of the indexing pipeline.

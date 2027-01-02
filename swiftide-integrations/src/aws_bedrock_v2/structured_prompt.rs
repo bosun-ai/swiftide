@@ -27,119 +27,137 @@ impl DynStructuredPrompt for AwsBedrock {
         prompt: Prompt,
         schema: Schema,
     ) -> Result<serde_json::Value, LanguageModelError> {
-        let prompt_text = prompt.render()?;
-        let model = self.prompt_model()?;
-        let schema_json = serde_json::to_string(&schema).map_err(LanguageModelError::permanent)?;
-        #[cfg(feature = "langfuse")]
-        let tracking_request = Some(json!({
-            "model": model,
-            "prompt": prompt_text.as_str(),
-            "schema": schema,
-        }));
-        #[cfg(not(feature = "langfuse"))]
-        let tracking_request: Option<serde_json::Value> = None;
+        #[cfg(feature = "otel")]
+        let span = swiftide_otel::telemetry::model_span(
+            "aws.bedrock",
+            self.prompt_model().ok(),
+            None,
+            false,
+        );
+        let call = async {
+            let prompt_text = prompt.render()?;
+            let model = self.prompt_model()?;
+            let schema_json =
+                serde_json::to_string(&schema).map_err(LanguageModelError::permanent)?;
+            #[cfg(feature = "langfuse")]
+            let tracking_request = Some(json!({
+                "model": model,
+                "prompt": prompt_text.as_str(),
+                "schema": schema,
+            }));
+            #[cfg(not(feature = "langfuse"))]
+            let tracking_request: Option<serde_json::Value> = None;
 
-        let message = Message::builder()
-            .role(ConversationRole::User)
-            .content(ContentBlock::Text(prompt_text))
-            .build()
-            .map_err(LanguageModelError::permanent)?;
+            let message = Message::builder()
+                .role(ConversationRole::User)
+                .content(ContentBlock::Text(prompt_text))
+                .build()
+                .map_err(LanguageModelError::permanent)?;
 
-        let output_config = OutputConfig::builder()
-            .text_format(
-                OutputFormat::builder()
-                    .r#type(OutputFormatType::JsonSchema)
-                    .structure(OutputFormatStructure::JsonSchema(
-                        JsonSchemaDefinition::builder()
-                            .schema(schema_json)
-                            .name("structured_prompt")
-                            .build()
-                            .map_err(LanguageModelError::permanent)?,
-                    ))
-                    .build()
-                    .map_err(LanguageModelError::permanent)?,
-            )
-            .build();
-        let additional_model_request_fields =
-            super::additional_model_request_fields_from_options(model, &self.default_options)?;
+            let output_config = OutputConfig::builder()
+                .text_format(
+                    OutputFormat::builder()
+                        .r#type(OutputFormatType::JsonSchema)
+                        .structure(OutputFormatStructure::JsonSchema(
+                            JsonSchemaDefinition::builder()
+                                .schema(schema_json)
+                                .name("structured_prompt")
+                                .build()
+                                .map_err(LanguageModelError::permanent)?,
+                        ))
+                        .build()
+                        .map_err(LanguageModelError::permanent)?,
+                )
+                .build();
+            let additional_model_request_fields =
+                super::additional_model_request_fields_from_options(model, &self.default_options)?;
 
-        let response = match self
-            .client
-            .converse(
+            let response = match self
+                .client
+                .converse(
+                    model,
+                    vec![message],
+                    None,
+                    super::inference_config_from_options(&self.default_options),
+                    None,
+                    Some(output_config),
+                    additional_model_request_fields,
+                    self.default_options
+                        .additional_model_response_field_paths
+                        .clone(),
+                )
+                .await
+            {
+                Ok(response) => response,
+                Err(error) => {
+                    Self::track_failure(
+                        model,
+                        tracking_request.as_ref(),
+                        None::<&serde_json::Value>,
+                        &error,
+                    );
+                    return Err(error);
+                }
+            };
+
+            let completion = match super::chat_completion::response_to_chat_completion(&response) {
+                Ok(completion) => completion,
+                Err(error) => {
+                    Self::track_failure(
+                        model,
+                        tracking_request.as_ref(),
+                        None::<&serde_json::Value>,
+                        &error,
+                    );
+                    return Err(error);
+                }
+            };
+
+            self.track_completion(
                 model,
-                vec![message],
-                None,
-                super::inference_config_from_options(&self.default_options),
-                None,
-                Some(output_config),
-                additional_model_request_fields,
-                self.default_options
-                    .additional_model_response_field_paths
-                    .clone(),
+                completion.usage.as_ref(),
+                tracking_request.as_ref(),
+                Some(&completion),
             )
-            .await
-        {
-            Ok(response) => response,
-            Err(error) => {
-                Self::track_failure(
-                    model,
-                    tracking_request.as_ref(),
-                    None::<&serde_json::Value>,
-                    &error,
-                );
-                return Err(error);
-            }
-        };
+            .await?;
 
-        let completion = match super::chat_completion::response_to_chat_completion(&response) {
-            Ok(completion) => completion,
-            Err(error) => {
-                Self::track_failure(
-                    model,
-                    tracking_request.as_ref(),
-                    None::<&serde_json::Value>,
-                    &error,
-                );
-                return Err(error);
-            }
-        };
+            let Some(ref response_text) = completion.message else {
+                if let Some(error) = super::context_length_exceeded_if_empty(
+                    false,
+                    completion.tool_calls.is_some(),
+                    completion
+                        .reasoning
+                        .as_ref()
+                        .is_some_and(|reasoning| !reasoning.is_empty()),
+                    Some(response.stop_reason()),
+                ) {
+                    Self::track_failure(
+                        model,
+                        tracking_request.as_ref(),
+                        Some(&completion),
+                        &error,
+                    );
+                    return Err(error);
+                }
 
-        self.track_completion(
-            model,
-            completion.usage.as_ref(),
-            tracking_request.as_ref(),
-            Some(&completion),
-        )
-        .await?;
-
-        let Some(ref response_text) = completion.message else {
-            if let Some(error) = super::context_length_exceeded_if_empty(
-                false,
-                completion.tool_calls.is_some(),
-                completion
-                    .reasoning
-                    .as_ref()
-                    .is_some_and(|reasoning| !reasoning.is_empty()),
-                Some(response.stop_reason()),
-            ) {
+                let error = LanguageModelError::permanent("No text in response");
                 Self::track_failure(model, tracking_request.as_ref(), Some(&completion), &error);
                 return Err(error);
-            }
+            };
 
-            let error = LanguageModelError::permanent("No text in response");
-            Self::track_failure(model, tracking_request.as_ref(), Some(&completion), &error);
-            return Err(error);
+            serde_json::from_str(response_text.trim())
+                .map_err(|error| {
+                    LanguageModelError::permanent(anyhow::anyhow!(
+                        "Failed to parse model response as JSON: {error}"
+                    ))
+                })
+                .inspect_err(|error| {
+                    Self::track_failure(model, tracking_request.as_ref(), Some(&completion), error);
+                })
         };
-
-        serde_json::from_str(response_text.trim())
-            .map_err(|error| {
-                LanguageModelError::permanent(anyhow::anyhow!(
-                    "Failed to parse model response as JSON: {error}"
-                ))
-            })
-            .inspect_err(|error| {
-                Self::track_failure(model, tracking_request.as_ref(), Some(&completion), error);
-            })
+        #[cfg(feature = "otel")]
+        let call = swiftide_otel::telemetry::request(span, call);
+        call.await
     }
 }
 

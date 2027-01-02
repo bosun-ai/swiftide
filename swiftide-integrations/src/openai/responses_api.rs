@@ -61,7 +61,7 @@ where
         let tools = request
             .tools_spec()
             .iter()
-            .map(tool_spec_to_responses_tool)
+            .map(|spec| tool_spec_to_responses_tool(spec, client.options().tool_strict_enabled()))
             .collect::<Result<Vec<_>>>()
             .map_err(LanguageModelError::permanent)?;
 
@@ -150,15 +150,15 @@ fn convert_metadata(value: &serde_json::Value) -> Option<HashMap<String, String>
     }
 }
 
-fn tool_spec_to_responses_tool(spec: &ToolSpec) -> Result<Tool> {
-    let parameters = OpenAiToolSchema::try_from(spec)
+fn tool_spec_to_responses_tool(spec: &ToolSpec, strict: bool) -> Result<Tool> {
+    let parameters = OpenAiToolSchema::new(spec, strict)
         .context("tool schema must be OpenAI compatible")?
         .into_value();
 
     let function = FunctionTool {
         name: spec.name.clone(),
         parameters: Some(parameters),
-        strict: Some(true),
+        strict: Some(strict),
         description: Some(spec.description.clone()),
         defer_loading: None,
         r#async: None,
@@ -446,6 +446,10 @@ impl ResponsesStreamState {
             return Ok(None);
         }
 
+        #[cfg(feature = "otel")]
+        if crate::openai::stream_output::has_output(&event) {
+            swiftide_otel::telemetry::received_chunk();
+        }
         let maybe_item = match event {
             ResponseStreamEvent::ResponseOutputTextDelta(delta) => {
                 self.response
@@ -673,7 +677,27 @@ fn format_response_error(error: &async_openai::types::responses::ResponseError) 
     }
 }
 
+#[cfg(feature = "otel")]
+fn record_response(response: &Response) {
+    use async_openai::types::responses::ServiceTierResponses as Tier;
+    let tier = response.service_tier.as_ref().map(|t| match t {
+        Tier::Auto => "auto",
+        Tier::Default => "default",
+        Tier::Flex => "flex",
+        Tier::Scale => "scale",
+        Tier::Priority => "priority",
+        Tier::Fast => "fast",
+        Tier::Ultrafast => "ultrafast",
+    });
+    swiftide_otel::telemetry::current_model()
+        .record("gen_ai.response.id", &response.id)
+        .record("gen_ai.response.model", &response.model)
+        .record("openai.response.service_tier", tier);
+}
+
 pub(super) fn response_to_chat_completion(response: Response) -> LmResult<ChatCompletionResponse> {
+    #[cfg(feature = "otel")]
+    record_response(&response);
     let Response {
         status,
         error,
@@ -704,6 +728,8 @@ pub(super) fn metadata_to_chat_completion(
     metadata: Response,
     accumulator: &mut ChatCompletionResponse,
 ) -> LmResult<()> {
+    #[cfg(feature = "otel")]
+    record_response(&metadata);
     if let Some(usage) = metadata.usage.as_ref() {
         accumulator.usage = Some(Usage::from(usage));
     }
@@ -1878,11 +1904,10 @@ mod tests {
         }))
         .unwrap();
 
-        let chunk = expect_emit(
-            &mut state,
-            ResponseStreamEvent::ResponseOutputItemAdded(item_added),
-            true,
-        );
+        let event = ResponseStreamEvent::ResponseOutputItemAdded(item_added);
+        #[cfg(feature = "otel")]
+        assert!(crate::openai::stream_output::has_output(&event));
+        let chunk = expect_emit(&mut state, event, true);
 
         assert_eq!(chunk.response.message(), Some("Hello\nWorld"));
     }

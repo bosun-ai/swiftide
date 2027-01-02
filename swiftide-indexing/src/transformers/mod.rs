@@ -11,6 +11,7 @@
 pub mod chunk_markdown;
 pub mod chunk_text;
 pub mod embed;
+mod embedding_batch;
 pub mod metadata_keywords;
 pub mod metadata_qa_text;
 pub mod metadata_summary;
