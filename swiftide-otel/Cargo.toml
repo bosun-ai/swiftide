@@ -14,7 +14,7 @@ description = "OpenTelemetry subscriber support for Swiftide"
 [dependencies]
 scoped-tls = "1"
 pin-project.workspace = true
-swiftide-core = { path = "../swiftide-core", version = "0.35" }
+swiftide-core = { path = "../swiftide-core", version = "0.36" }
 futures-util.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

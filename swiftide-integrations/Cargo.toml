@@ -12,9 +12,9 @@ repository.workspace = true
 homepage.workspace = true
 
 [dependencies]
-swiftide-otel = { path = "../swiftide-otel", version = "0.35", optional = true }
-swiftide-core = { path = "../swiftide-core", version = "0.35" }
-swiftide-macros = { path = "../swiftide-macros", version = "0.35" }
+swiftide-otel = { path = "../swiftide-otel", version = "0.36", optional = true }
+swiftide-core = { path = "../swiftide-core", version = "0.36" }
+swiftide-macros = { path = "../swiftide-macros", version = "0.36" }
 
 anyhow = { workspace = true }
 async-trait = { workspace = true }
