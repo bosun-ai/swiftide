@@ -2,6 +2,71 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.36.0](https://github.com/bosun-ai/swiftide/compare/v0.35.1...v0.36.0) - 2027-01-02
+
+### New features
+
+- [ac0cbc2](https://github.com/bosun-ai/swiftide/commit/ac0cbc22652e2e8c82bb40388cef0705592be497) *(agents)*  Support MCP tools, resources and prompts through one client ([#1305](https://github.com/bosun-ai/swiftide/pull/1305))
+
+- [893d2c0](https://github.com/bosun-ai/swiftide/commit/893d2c0b62cd7290d601624ae397fd353afd3621) *(observability)*  Connect GenAI signals and deprecate the Langfuse layer
+
+- [d10d6f6](https://github.com/bosun-ai/swiftide/commit/d10d6f61f7ac4d3485347b1f026746457ebdff4a) *(observability)*  Trace GenAI operations and export metrics through subscriber layers
+
+- [b8f83d0](https://github.com/bosun-ai/swiftide/commit/b8f83d0b6c145ede1c6e5f4e78fdbee82073c72b) *(openai)*  Let clients send tools without strict schemas
+
+### Bug fixes
+
+- [e40b310](https://github.com/bosun-ai/swiftide/commit/e40b310a0269fac22525296ff98e1a40e747c3d1) *(agents)*  Reuse dispatched tools after a cancelled resume ([#1296](https://github.com/bosun-ai/swiftide/pull/1296))
+
+- [713a939](https://github.com/bosun-ai/swiftide/commit/713a9397988679aaecd04d600e1ef1584412081d) *(agents)*  Don't overwrite a tool's stop when resuming an agent ([#1286](https://github.com/bosun-ai/swiftide/pull/1286))
+
+- [689780c](https://github.com/bosun-ai/swiftide/commit/689780ce063a857c56f47a4a5a58b09ed549963c) *(indexing)*  Limit active output streams to stage concurrency
+
+- [c787ac5](https://github.com/bosun-ai/swiftide/commit/c787ac55c0327ad24cc8dad95f1cbf77b779af2a) *(integrations)*  Store batches with repeated chunks in PgVector and LanceDB
+
+- [77b188f](https://github.com/bosun-ai/swiftide/commit/77b188f790266f03629d036c4ffa816237a548a1) *(langfuse)*  Retain hook-approved tool output alongside OpenTelemetry
+
+- [f80a1fc](https://github.com/bosun-ai/swiftide/commit/f80a1fc2c1c35200135c2f1c67849def14386dac) *(langfuse)*  Split ingestion batches by serialized size ([#1298](https://github.com/bosun-ai/swiftide/pull/1298))
+
+- [0782034](https://github.com/bosun-ai/swiftide/commit/078203417d27565a6f0abe674045ea0d519d87c5) *(observability)*  Gate GenAI instrumentation and correct streaming, approval and usage reporting
+
+- [1360a49](https://github.com/bosun-ai/swiftide/commit/1360a497a1dfcc1034b33e1b3d700db98385355c) *(observability)*  Isolate nested usage and measure only provider output
+
+- [898015d](https://github.com/bosun-ai/swiftide/commit/898015dabd4b6308a824fb28c7517a76c0ce82b6) *(observability)*  Preserve Langfuse generations and report MCP tool failures
+
+- [3ad36c1](https://github.com/bosun-ai/swiftide/commit/3ad36c154c4c1738f40ca1ffd93bf29f60c6c5f7) *(openai)*  Surface model refusal in the Responses API
+
+- [dc3156f](https://github.com/bosun-ai/swiftide/commit/dc3156ff7ab1d46c8ac555da81d2d4d23a38d402) *(otel)*  Measure concurrent tools independently and enrich GenAI signals
+
+- [9f82dcd](https://github.com/bosun-ai/swiftide/commit/9f82dcdc82d0e45456cf30f5c84d89c12e7a4521) *(otel)*  Respect event parents and preserve stream completion metadata
+
+- [42e478b](https://github.com/bosun-ai/swiftide/commit/42e478b99ac2e45d2f99d7e389c41811a726329a)  Avoid panic truncating non-ASCII data URLs ([#1291](https://github.com/bosun-ai/swiftide/pull/1291))
+
+### Performance
+
+- [53caf34](https://github.com/bosun-ai/swiftide/commit/53caf342d21a9be6e3907a90b4dbc48d27df1d0a) *(core)*  Compute node IDs without copying the path and chunk ([#1303](https://github.com/bosun-ai/swiftide/pull/1303))
+
+- [22df7a6](https://github.com/bosun-ai/swiftide/commit/22df7a69b408c2c7fd18e1a8492774b64235b55a) *(indexing)*  Compile default prompt templates once per transformer ([#1301](https://github.com/bosun-ai/swiftide/pull/1301))
+
+- [2d8875c](https://github.com/bosun-ai/swiftide/commit/2d8875c7da5dadd5c01dd781fc56cfd9436c2cc1) *(indexing)*  Flatten embedding batches and reduce temporary strings ([#1302](https://github.com/bosun-ai/swiftide/pull/1302))
+
+- [bb13bfc](https://github.com/bosun-ai/swiftide/commit/bb13bfc5e4754183334424f1bf975303e8842218) *(indexing)*  Poll serial output streams directly ([#1312](https://github.com/bosun-ai/swiftide/pull/1312))
+
+- [2fc1e95](https://github.com/bosun-ai/swiftide/commit/2fc1e957bf6b683675176510b59245257fbd1eb9) *(indexing)*  Skip failure history for uncached streams ([#1310](https://github.com/bosun-ai/swiftide/pull/1310))
+
+- [4cc42ad](https://github.com/bosun-ai/swiftide/commit/4cc42ad1b2a9f52397b7edba28cc3a03747b19d1) *(indexing)*  Stream cache writes after a successful run
+
+- [53d83f8](https://github.com/bosun-ai/swiftide/commit/53d83f85e7ad22a32dbc4ff452cf8987265e540e) *(indexing)*  [**breaking**] Reuse indexed split points with text-splitter 0.33 ([#1304](https://github.com/bosun-ai/swiftide/pull/1304))
+
+**BREAKING CHANGE**: reuse indexed split points with text-splitter 0.33 ([#1304](https://github.com/bosun-ai/swiftide/pull/1304))
+
+- [88a5712](https://github.com/bosun-ai/swiftide/commit/88a5712671c234ad49c2f8357550fc9d88074816) *(integrations)*  Reuse tree-sitter queries across files ([#1300](https://github.com/bosun-ai/swiftide/pull/1300))
+
+
+**Full Changelog**: https://github.com/bosun-ai/swiftide/compare/0.35.1...0.36.0
+
+
+
 ## [0.35.1](https://github.com/bosun-ai/swiftide/compare/v0.35.0...v0.35.1) - 2026-12-23
 
 ### Bug fixes

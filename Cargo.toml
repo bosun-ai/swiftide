@@ -14,7 +14,7 @@ default-members = ["swiftide", "swiftide-*"]
 resolver = "2"
 
 [workspace.package]
-version = "0.35.1"
+version = "0.36.0"
 edition = "2024"
 rust-version = "1.97"
 license = "MIT"
