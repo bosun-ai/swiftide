@@ -17,6 +17,7 @@ use swiftide_core::indexing::TextNode;
 
 use super::FieldConfig;
 use super::LanceDB;
+use crate::unique_nodes::unique_nodes;
 
 #[async_trait]
 impl Persist for LanceDB {
@@ -97,6 +98,7 @@ impl LanceDB {
         nodes: &[TextNode],
     ) -> core::result::Result<Vec<Arc<dyn Array>>, anyhow::Error> {
         let fields = self.fields.as_slice();
+        let nodes = unique_nodes(nodes);
         let mut batches: Vec<Arc<dyn Array>> = Vec::with_capacity(fields.len());
 
         for field in fields {
@@ -108,7 +110,7 @@ impl LanceDB {
                         .or(self.vector_size)
                         .context("Expected vector size to be set for field")?;
 
-                    for node in nodes {
+                    for (_, node) in &nodes {
                         let data = node
                             .vectors
                             .as_ref()
@@ -127,7 +129,7 @@ impl LanceDB {
                 FieldConfig::Metadata(config) => {
                     let mut row = Vec::with_capacity(nodes.len());
 
-                    for node in nodes {
+                    for (_, node) in &nodes {
                         let data = node
                             .metadata
                             .get(&config.original_field)
@@ -141,7 +143,7 @@ impl LanceDB {
                 FieldConfig::Chunk => {
                     let mut row = Vec::with_capacity(nodes.len());
 
-                    for node in nodes {
+                    for (_, node) in &nodes {
                         let data = Some(node.chunk.as_str());
                         row.push(data);
                     }
@@ -149,8 +151,8 @@ impl LanceDB {
                 }
                 FieldConfig::ID => {
                     let mut row = Vec::with_capacity(nodes.len());
-                    for node in nodes {
-                        let data = Some(node.id().as_bytes().map(Some));
+                    for (id, _) in &nodes {
+                        let data = Some(id.as_bytes().map(Some));
                         row.push(data);
                     }
                     batches.push(Arc::new(FixedSizeListArray::from_iter_primitive::<
@@ -167,6 +169,7 @@ impl LanceDB {
 
 #[cfg(test)]
 mod test {
+    use futures_util::TryStreamExt as _;
     use swiftide_core::{Persist as _, indexing::EmbeddedField};
     use temp_dir::TempDir;
 
@@ -195,5 +198,34 @@ mod test {
             .setup()
             .await
             .expect("Should not error if table exists");
+    }
+
+    #[tokio::test]
+    async fn test_batch_store_with_repeated_chunks() {
+        let (_guard, lancedb) = setup().await;
+
+        let nodes = ["repeated", "other", "repeated"]
+            .map(|chunk| {
+                TextNode::new(chunk)
+                    .with_metadata(("filter", "true"))
+                    .with_vectors([(EmbeddedField::Combined, vec![1.0; 384])])
+                    .to_owned()
+            })
+            .to_vec();
+
+        // The second run updates the rows of the first
+        for _ in 0..2 {
+            let stored = lancedb
+                .batch_store(nodes.clone())
+                .await
+                .try_collect::<Vec<_>>()
+                .await
+                .expect("Repeated chunks should not fail the batch");
+            assert_eq!(stored.len(), 3);
+
+            let conn = lancedb.get_connection().await.unwrap();
+            let table = conn.open_table("swiftide_test").execute().await.unwrap();
+            assert_eq!(table.count_rows(None).await.unwrap(), 2);
+        }
     }
 }

@@ -61,7 +61,7 @@ where
         let tools = request
             .tools_spec()
             .iter()
-            .map(tool_spec_to_responses_tool)
+            .map(|spec| tool_spec_to_responses_tool(spec, client.options().tool_strict_enabled()))
             .collect::<Result<Vec<_>>>()
             .map_err(LanguageModelError::permanent)?;
 
@@ -150,15 +150,15 @@ fn convert_metadata(value: &serde_json::Value) -> Option<HashMap<String, String>
     }
 }
 
-fn tool_spec_to_responses_tool(spec: &ToolSpec) -> Result<Tool> {
-    let parameters = OpenAiToolSchema::try_from(spec)
+fn tool_spec_to_responses_tool(spec: &ToolSpec, strict: bool) -> Result<Tool> {
+    let parameters = OpenAiToolSchema::new(spec, strict)
         .context("tool schema must be OpenAI compatible")?
         .into_value();
 
     let function = FunctionTool {
         name: spec.name.clone(),
         parameters: Some(parameters),
-        strict: Some(true),
+        strict: Some(strict),
         description: Some(spec.description.clone()),
         defer_loading: None,
         r#async: None,
