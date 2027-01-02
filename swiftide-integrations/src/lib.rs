@@ -74,3 +74,5 @@ pub mod scraping;
 pub mod tiktoken;
 #[cfg(feature = "tree-sitter")]
 pub mod treesitter;
+#[cfg(any(feature = "lancedb", feature = "pgvector"))]
+mod unique_nodes;
