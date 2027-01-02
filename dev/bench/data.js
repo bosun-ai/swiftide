@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798892086412,
+  "lastUpdate": 1798892372931,
   "repoUrl": "https://github.com/bosun-ai/swiftide",
   "entries": {
     "Rust Benchmark": [
@@ -43397,6 +43397,108 @@ window.BENCHMARK_DATA = {
             "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
             "value": 2114131,
             "range": "± 4731",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "alex.castillog33@gmail.com",
+            "name": "Alex",
+            "username": "pcbeingused33"
+          },
+          "committer": {
+            "email": "mail@timonv.nl",
+            "name": "Timon Vonk",
+            "username": "timonv"
+          },
+          "distinct": true,
+          "id": "3ad36c154c4c1738f40ca1ffd93bf29f60c6c5f7",
+          "message": "fix(openai): surface model refusal in the Responses API\n\nThe Responses API conversion dropped refusal content parts, so a refused\nrequest came back with no message.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2027-01-02T13:09:09+01:00",
+          "tree_id": "4a7788395d958f95915f5eff2b122c75e28141c2",
+          "url": "https://github.com/bosun-ai/swiftide/commit/3ad36c154c4c1738f40ca1ffd93bf29f60c6c5f7"
+        },
+        "date": 1798892369402,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "load_files_1",
+            "value": 43113,
+            "range": "± 641",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "load_files_10",
+            "value": 121636,
+            "range": "± 367",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache_warm/redis",
+            "value": 1511100,
+            "range": "± 40149",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache_warm/redb",
+            "value": 403550,
+            "range": "± 5622",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/8",
+            "value": 1560,
+            "range": "± 1588",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/32",
+            "value": 5675,
+            "range": "± 5605",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/128",
+            "value": 21972,
+            "range": "± 19642",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/2",
+            "value": 4140304,
+            "range": "± 21314",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/2",
+            "value": 2075618,
+            "range": "± 12626",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/8",
+            "value": 16581633,
+            "range": "± 59434",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/8",
+            "value": 2086474,
+            "range": "± 4655",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/32",
+            "value": 66285075,
+            "range": "± 273822",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
+            "value": 2102042,
+            "range": "± 2881",
             "unit": "ns/iter"
           }
         ]
