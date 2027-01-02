@@ -149,16 +149,11 @@ rows back into the order of the questions file, so exports of different runs can
 | `src/index.rs` | The indexing pipeline |
 | `src/store.rs` | Qdrant setup with a dense and a sparse vector, and collection checks |
 | `src/query.rs` | The query pipeline: hybrid search, rerank, answer; plus the `Answer` view |
-| `src/retrieval.rs` | Workaround that restores chunk text returned by Qdrant (see below) |
 | `src/eval.rs` | The evaluation run with the `Ragas` evaluator |
 | `src/judge.rs` | The claim-based LLM judge and its scores |
 | `src/models.rs` | FastEmbed models, and chat models on an OpenAI-compatible endpoint |
 | `src/render.rs` | Terminal output |
 | `src/telemetry.rs` | Logging, and the optional OpenTelemetry layer |
-
-`src/retrieval.rs` exists because, in Swiftide 0.33, Qdrant retrieval returns each chunk's
-content `Debug`-quoted (wrapped in `"` with escaped newlines). The wrapper restores the original
-markdown before reranking, answering and the Ragas export see it.
 
 ## Anchors
 

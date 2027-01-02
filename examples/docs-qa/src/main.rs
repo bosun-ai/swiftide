@@ -9,7 +9,6 @@ mod loader;
 mod models;
 mod query;
 mod render;
-mod retrieval;
 mod store;
 mod telemetry;
 

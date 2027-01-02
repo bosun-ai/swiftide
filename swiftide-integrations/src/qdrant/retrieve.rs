@@ -141,8 +141,11 @@ fn scored_point_into_document(scored_point: ScoredPoint) -> Result<Document> {
     let content = scored_point
         .payload
         .get("content")
-        .context("Expected document in qdrant payload")?
-        .to_string();
+        .context("Expected document in qdrant payload")?;
+    // `Display` for `qdrant::Value` debug-formats strings, adding quotes and escapes
+    let content = content
+        .as_str()
+        .map_or_else(|| content.to_string(), ToOwned::to_owned);
 
     let metadata: Metadata = scored_point
         .payload
@@ -209,6 +212,37 @@ mod tests {
         (guard, qdrant_client)
     }
 
+    #[test]
+    fn test_scored_point_content_is_returned_as_stored() {
+        let text = "fn main() {\n\tprintln!(\"año\");\n}";
+        let point = ScoredPoint {
+            payload: [
+                ("content".to_string(), text.into()),
+                ("filter".to_string(), "true".into()),
+            ]
+            .into(),
+            ..Default::default()
+        };
+
+        let document = scored_point_into_document(point).unwrap();
+
+        assert_eq!(document.content(), text);
+        assert_eq!(document.metadata().get("filter").unwrap(), "true");
+        assert!(document.metadata().get("content").is_none());
+    }
+
+    #[test]
+    fn test_scored_point_with_non_string_content() {
+        let point = ScoredPoint {
+            payload: [("content".to_string(), 42.into())].into(),
+            ..Default::default()
+        };
+
+        let document = scored_point_into_document(point).unwrap();
+
+        assert_eq!(document.content(), "42");
+    }
+
     #[test_log::test(tokio::test)]
     async fn test_retrieve_multiple_docs_and_filter() {
         let (_guard, qdrant_client) = setup().await;
@@ -229,9 +263,7 @@ mod tests {
                 .sorted()
                 .map(Document::content)
                 .collect_vec(),
-            // FIXME: The extra quotes should be removed by serde (via qdrant::Value), but they are
-            // not
-            ["\"test_query1\"", "\"test_query2\"", "\"test_query3\""]
+            ["test_query1", "test_query2", "test_query3"]
                 .into_iter()
                 .sorted()
                 .collect_vec()
@@ -252,7 +284,7 @@ mod tests {
                 .sorted()
                 .map(Document::content)
                 .collect_vec(),
-            ["\"test_query1\"", "\"test_query2\""]
+            ["test_query1", "test_query2"]
                 .into_iter()
                 .sorted()
                 .collect_vec()

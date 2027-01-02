@@ -16,7 +16,6 @@ use swiftide::{
 use crate::{
     docs::PAGE_TITLE,
     models::{Embedders, RetryingModel},
-    retrieval::CleanQdrant,
 };
 
 /// Candidates fetched per search (dense and sparse each), fused with reciprocal rank fusion.
@@ -59,7 +58,7 @@ const RERANK_TEMPLATE: &str = "{{ metadata.Page | default(value=\"\") }}: \
 
 /// Everything needed to answer questions over the indexed docs.
 pub struct DocsQa {
-    qdrant: CleanQdrant,
+    qdrant: Qdrant,
     embedders: Embedders,
     reranker: Rerank,
     answerer: answers::Simple,
@@ -83,7 +82,7 @@ impl DocsQa {
         // ANCHOR_END: answerer
 
         Ok(Self {
-            qdrant: qdrant.into(),
+            qdrant,
             embedders,
             reranker,
             answerer,

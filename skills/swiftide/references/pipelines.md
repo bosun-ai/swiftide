@@ -288,28 +288,9 @@ A named pipeline type: `query::Pipeline<'static, HybridSearch<Filter>, states::A
 
 ### Custom retriever
 
-Implement `Retrieve<Strategy>` to wrap or replace a store. `examples/docs-qa/src/retrieval.rs`:
-
-```rust
-#[async_trait]
-impl Retrieve<HybridSearch<Filter>> for CleanQdrant {
-    async fn retrieve(
-        &self,
-        search_strategy: &HybridSearch<Filter>,
-        query: Query<states::Pending>,
-    ) -> Result<Query<states::Retrieved>> {
-        let mut retrieved = self.0.retrieve(search_strategy, query).await?;
-
-        for document in retrieved.documents_mut() {
-            if let Some(content) = unquote(document.content()) {
-                *document = Document::new(content, Some(document.metadata().clone()));
-            }
-        }
-
-        Ok(retrieved)
-    }
-}
-```
+Implement `Retrieve<Strategy>` to wrap or replace a store.
+`swiftide-integrations/src/qdrant/retrieve.rs` implements it for `SimilaritySingleEmbedding` and
+`HybridSearch`.
 
 ## Evaluation with Ragas
 
