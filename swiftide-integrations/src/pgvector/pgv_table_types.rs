@@ -6,6 +6,7 @@
 //! - HNSW index creation for similarity search optimization
 //! - Bulk data preparation and SQL query generation
 use crate::pgvector::PgVector;
+use crate::unique_nodes::unique_nodes;
 use anyhow::{Result, anyhow};
 use pgvector as ExtPgVector;
 use regex::Regex;
@@ -277,8 +278,8 @@ impl PgVector {
     fn prepare_bulk_data<'a>(&'a self, nodes: &'a [TextNode]) -> Result<BulkUpsertData<'a>> {
         let mut bulk_data = BulkUpsertData::new(&self.fields, nodes.len());
 
-        for node in nodes {
-            bulk_data.ids.push(node.id());
+        for (id, node) in unique_nodes(nodes) {
+            bulk_data.ids.push(id);
             bulk_data.chunks.push(node.chunk.as_str());
 
             for field in &self.fields {
