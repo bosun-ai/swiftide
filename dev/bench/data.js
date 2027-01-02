@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798891999041,
+  "lastUpdate": 1798892086412,
   "repoUrl": "https://github.com/bosun-ai/swiftide",
   "entries": {
     "Rust Benchmark": [
@@ -43295,6 +43295,108 @@ window.BENCHMARK_DATA = {
             "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
             "value": 2130550,
             "range": "± 4319",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "alex.castillog33@gmail.com",
+            "name": "Alex",
+            "username": "pcbeingused33"
+          },
+          "committer": {
+            "email": "mail@timonv.nl",
+            "name": "Timon Vonk",
+            "username": "timonv"
+          },
+          "distinct": true,
+          "id": "c787ac55c0327ad24cc8dad95f1cbf77b779af2a",
+          "message": "fix(integrations): store batches with repeated chunks in PgVector and LanceDB\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-02T13:02:16+01:00",
+          "tree_id": "5c918e26ec0d5d95cc5832b5e098701a27e24bbc",
+          "url": "https://github.com/bosun-ai/swiftide/commit/c787ac55c0327ad24cc8dad95f1cbf77b779af2a"
+        },
+        "date": 1798892082926,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "load_files_1",
+            "value": 49960,
+            "range": "± 215",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "load_files_10",
+            "value": 139314,
+            "range": "± 1358",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache_warm/redis",
+            "value": 2222178,
+            "range": "± 69803",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "node_cache_warm/redb",
+            "value": 496741,
+            "range": "± 10852",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/8",
+            "value": 1868,
+            "range": "± 2603",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/32",
+            "value": 6721,
+            "range": "± 6980",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/linear-run/depth/128",
+            "value": 26329,
+            "range": "± 29823",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/2",
+            "value": 4159564,
+            "range": "± 18948",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/2",
+            "value": 2088745,
+            "range": "± 6631",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/8",
+            "value": 16616113,
+            "range": "± 78472",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/8",
+            "value": 2094698,
+            "range": "± 3845",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/sequential/32",
+            "value": 66544416,
+            "range": "± 175206",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "tasks/fanout-sequential-vs-parallel/parallel/32",
+            "value": 2114131,
+            "range": "± 4731",
             "unit": "ns/iter"
           }
         ]
